@@ -65,8 +65,10 @@ func TestLoopbackLabDNSAndClosedPort(t *testing.T) {
 	}
 	target := "http://" + listener.Addr().String()
 	listener.Close()
-	s := runSurveyFixture(t, t.Context(), Engine{}, surveyFixture(t, target, "ipv4"))
-	if p := s.Probes[0]; p.Outcome != ExplicitDenied || p.Observation != "Connection refused" {
-		t.Fatalf("%+v", p)
+	s := runSurveyFixture(t, t.Context(), Engine{}, surveyFixture(t, target, "http", "ipv4"))
+	for _, p := range s.Probes {
+		if p.Outcome != Unreachable || p.Source != "TCP connect" || p.Observation != "Connection refused" {
+			t.Errorf("%s: %+v", p.Stage, p)
+		}
 	}
 }
