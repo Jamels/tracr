@@ -222,30 +222,48 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 			return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
 		}
 		var failure Probe
+		var evidence []string
+		mixed := false
 		for i, ip := range addresses {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return surveyError(ctx, p, ctx.Err())
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				for j := i; j < len(addresses); j++ {
+					evidence = append(evidence, fmt.Sprintf("Address %d: not attempted before timeout", j+1))
+				}
+				return surveyResult(p, Indeterminate, strings.Join(evidence, "; "), "The probe deadline prevented testing every address.")
+			}
 			attempt := ctx
 			cancel := func() {}
 			if deadline, ok := ctx.Deadline(); ok && i+1 < len(addresses) {
 				attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(addresses)-i))
 			}
 			conn, err := e.surveyConnect(attempt, network, net.JoinHostPort(ip.String(), u.Port()))
+			next := surveyError(attempt, p, err)
 			cancel()
 			if err == nil {
 				conn.Close()
 				return surveyResult(p, Available, family+" TCP connection established", "One address in this family accepted the connection.")
 			}
-			if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return surveyError(ctx, p, err)
 			}
-			next := surveyError(ctx, p, err)
-			if v6 && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+			if v6 && next.Outcome != TimedOut && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
 				next = surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
 			}
-			if failure.Outcome == "" || failure.Outcome == Unsupported {
+			evidence = append(evidence, fmt.Sprintf("Address %d: %s", i+1, next.Observation))
+			if failure.Outcome == "" {
 				failure = next
-			} else if next.Outcome != Unsupported && next.Outcome != failure.Outcome {
-				failure = surveyResult(p, Indeterminate, "Different connection failures across "+family+" addresses", "No tested address accepted the connection; there was no consistent failure.")
+			} else if next.Outcome != failure.Outcome {
+				mixed = true
 			}
+		}
+		if mixed {
+			return surveyResult(p, Indeterminate, strings.Join(evidence, "; "), "No "+family+" address accepted the connection; failures differed.")
+		}
+		if len(evidence) > 1 {
+			failure.Observation = strings.Join(evidence, "; ")
 		}
 		return failure
 	case "tls_validation":

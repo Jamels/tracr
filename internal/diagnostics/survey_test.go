@@ -141,6 +141,51 @@ func TestSurveyFamilyTriesRemainingAddresses(t *testing.T) {
 	}
 }
 
+func TestSurveyFamilyAggregatesAddressOutcomes(t *testing.T) {
+	refused, timedOut := error(syscall.ECONNREFUSED), error(context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name     string
+		failures []error
+		want     string
+		evidence []string
+	}{
+		{"refusal then timeout", []error{refused, timedOut}, Indeterminate, []string{"Address 1: Connection refused", "Address 2: Probe timed out"}},
+		{"timeout then refusal", []error{timedOut, refused}, Indeterminate, []string{"Address 1: Probe timed out", "Address 2: Connection refused"}},
+		{"all refusals", []error{refused, refused}, ExplicitDenied, nil},
+		{"all timeouts", []error{timedOut, timedOut}, TimedOut, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			e := Engine{
+				lookup: func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")}, nil
+				},
+				surveyDial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					err := tc.failures[calls]
+					calls++
+					if err == timedOut {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return nil, err
+				},
+			}
+			plan := surveyFixture(t, "https://fixture.invalid", "ipv4")
+			plan.Timeout = 100 * time.Millisecond
+			s := runSurveyFixture(t, t.Context(), e, plan)
+			p := s.Probes[0]
+			if calls != 2 || p.Outcome != tc.want {
+				t.Fatalf("got %q after %d attempts, expected %q after two attempts: %s", p.Outcome, calls, tc.want, p.Observation)
+			}
+			for _, want := range tc.evidence {
+				if !strings.Contains(p.Observation, want) {
+					t.Errorf("missing %q in %q", want, p.Observation)
+				}
+			}
+		})
+	}
+}
+
 func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/socket" || r.Header.Get("Sec-WebSocket-Version") != "13" || !headerToken(r.Header.Values("Connection"), "upgrade") {
