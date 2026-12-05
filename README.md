@@ -2,7 +2,13 @@
 
 Interactive network diagnostics for macOS and Linux. Survey observed network restrictions across authorized destinations, inspect the evidence, save a baseline and export a report without leaving the terminal.
 
-![TRACR numbered main menu showing the offline demo](docs/screenshots/main.png)
+Captured natively in Apple Terminal on macOS 26.6.2 (arm64) using local diagnostic fixtures. Identifying values are redacted in the images.
+
+| | |
+| --- | --- |
+| ![Numbered TRACR main menu with Network Policy Survey selected](docs/screenshots/macos-menu.png)<br>**Main menu** | ![Network Policy Survey results with outcomes, evidence and interpretations](docs/screenshots/macos-survey.png)<br>**Network Policy Survey** |
+| ![Diagnose network results for a local HTTP fixture](docs/screenshots/macos-diagnose.png)<br>**Network diagnosis** | ![Survey evidence showing a refused TCP connection classified as unreachable](docs/screenshots/macos-closed-port.png)<br>**Closed-port evidence** |
+| ![Certificate evidence showing a trust failure and no negotiated TLS protocol](docs/screenshots/macos-certificate.png)<br>**TLS failure evidence** | ![TRACR main menu in an 80-column by 24-row terminal](docs/screenshots/macos-menu-80x24.png)<br>**Menu at 80 × 24** |
 
 ## Try TRACR
 
