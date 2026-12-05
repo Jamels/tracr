@@ -74,6 +74,25 @@ func TestSurveyNetworkOutcomes(t *testing.T) {
 	}
 }
 
+func TestSurveyHTTPSNegotiatesHTTP2(t *testing.T) {
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			w.WriteHeader(http.StatusHTTPVersionNotSupported)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	h.EnableHTTP2 = true
+	h.StartTLS()
+	defer h.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.Certificate())
+	s := runSurveyFixture(t, t.Context(), Engine{roots: roots}, surveyFixture(t, h.URL, "https"))
+	if p := s.Probes[0]; p.Outcome != Available || p.HTTPStatus != http.StatusNoContent {
+		t.Fatalf("HTTPS survey did not negotiate HTTP/2: %+v", p)
+	}
+}
+
 func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/socket" || r.Header.Get("Sec-WebSocket-Version") != "13" || !headerToken(r.Header.Values("Connection"), "upgrade") {
