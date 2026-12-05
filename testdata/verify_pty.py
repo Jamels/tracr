@@ -1,5 +1,6 @@
 """Verify a real guided loop against an authorized loopback HTTP fixture (requires pexpect)."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -114,5 +115,34 @@ def run(binary):
         print("PASS: survey profile scope gate, live HTTP denial, row evidence, repeat scope and redacted JSON.")
 
 
+def verify_quic_terminal_warning(binary):
+    with tempfile.TemporaryDirectory() as temp:
+        Path(temp, "survey.json").write_text(json.dumps({
+            "version": 1, "name": "Loopback QUIC", "timeout_seconds": 1,
+            "endpoints": [{"url": "https://127.0.0.1", "tests": ["http3"]}],
+        }))
+        env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1", XDG_DATA_HOME=temp,
+                   QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING="false")
+        transcript = io.StringIO()
+        p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8")
+        p.logfile_read = transcript
+        try:
+            expect_text(p, "Network Policy Survey")
+            p.send("1")
+            expect_text(p, "Profile")
+            p.send("survey.json\r")
+            expect_text(p, "Run checks")
+            p.send("\r")
+            expect_text(p, "COMPLETE")
+            p.send("00")
+            p.expect(pexpect.EOF)
+        finally:
+            p.close(force=True)
+        assert "quic-go/wiki/UDP-Buffer-Sizes" not in transcript.getvalue(), "quic-go warning leaked into the terminal"
+        print("PASS: QUIC socket buffer warnings do not overwrite the survey TUI.")
+
+
 if __name__ == "__main__":
-    run(str(Path(sys.argv[1]).resolve()))
+    binary = str(Path(sys.argv[1]).resolve())
+    run(binary)
+    verify_quic_terminal_warning(binary)

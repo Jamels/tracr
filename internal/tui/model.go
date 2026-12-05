@@ -128,6 +128,10 @@ type profileLoaded struct {
 }
 
 func Run(store *storage.Store, cfg storage.Settings, opts Options) error {
+	// quic-go logs socket buffer tuning warnings to stderr, outside the alternate-screen renderer.
+	if err := os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true"); err != nil {
+		return err
+	}
 	m := newModel(store, cfg, opts)
 	defer func() {
 		if m.cancel != nil {
