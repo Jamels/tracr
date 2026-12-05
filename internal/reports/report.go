@@ -1,0 +1,109 @@
+package reports
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/Jamels/tracr/internal/diagnostics"
+)
+
+func MarkdownText(s string) string {
+	s = diagnostics.Clean(s, 8192)
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`\`+"\x60"+`*_{}[]()<>#+-.!|&:~`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func Badge(s diagnostics.Session) string {
+	if s.Partial {
+		return "PARTIAL"
+	}
+	return "COMPLETE"
+}
+
+func Elapsed(p diagnostics.Probe) string {
+	if p.Elapsed == nil {
+		return "—"
+	}
+	if *p.Elapsed < time.Millisecond {
+		return "<1 ms"
+	}
+	if *p.Elapsed < time.Second {
+		return fmt.Sprintf("%d ms", p.Elapsed.Milliseconds())
+	}
+	return fmt.Sprintf("%.2f s", p.Elapsed.Seconds())
+}
+
+func Value(p diagnostics.Probe) string {
+	if p.HTTPStatus != 0 {
+		return fmt.Sprintf("%s %d", p.Status, p.HTTPStatus)
+	}
+	return string(p.Status)
+}
+
+func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
+	if !raw {
+		s = s.Redacted()
+	}
+	s.ComparableKey = ""
+	if format == "json" {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(s)
+	}
+	if format != "markdown" {
+		return fmt.Errorf("format must be markdown or json")
+	}
+	var b strings.Builder
+	fmt.Fprintln(&b, "# TRACR Diagnostic Report")
+	if s.Demo {
+		fmt.Fprintln(&b, "\n**DEMO — synthetic data; no network measurements.**")
+	}
+	fmt.Fprintf(&b, "\nSession: %s  \nRecorded: %s  \nStatus: %s  \nPlatform: %s\n", MarkdownText(s.Label), s.Started.UTC().Format(time.RFC3339), Badge(s), MarkdownText(s.Platform))
+	fmt.Fprintf(&b, "\n## Scope\n\n%s\n\n", MarkdownText(s.Scope))
+	for i, target := range s.Targets {
+		route := "not observed"
+		if i < len(s.Routes) {
+			route = s.Routes[i]
+		}
+		fmt.Fprintf(&b, "- %s (%s)\n", MarkdownText(target), MarkdownText(route))
+	}
+	fmt.Fprintf(&b, "\nConfigured stage timeout: %d s.\n", s.TimeoutSeconds)
+	fmt.Fprintln(&b, "\n## Results\n\n| Evidence | Endpoint | Stage | Result | Duration |\n|---:|---:|---|---|---:|")
+	for i, p := range s.Probes {
+		fmt.Fprintf(&b, "| %d | %d | %s | %s | %s |\n", i+1, p.Endpoint, MarkdownText(p.Stage), Value(p), MarkdownText(Elapsed(p)))
+	}
+	fmt.Fprintln(&b, "\n## Findings")
+	for _, f := range s.Findings {
+		fmt.Fprintf(&b, "\n- %s (evidence %d). %s.\n", MarkdownText(f.Summary), f.Probe+1, MarkdownText(f.Confidence))
+	}
+	if len(s.Findings) == 0 {
+		fmt.Fprintln(&b, "\nNo interpretation was recorded.")
+	}
+	fmt.Fprintln(&b, "\n## Evidence and measurement limitations")
+	for i, p := range s.Probes {
+		fmt.Fprintf(&b, "\n%d. **%s** — %s. Source: %s.\n", i+1, MarkdownText(p.Stage), MarkdownText(p.Observation), MarkdownText(p.Source))
+		if p.Limitation != "" {
+			fmt.Fprintf(&b, "   %s\n", MarkdownText(p.Limitation))
+		}
+		if p.Detail != "" {
+			fmt.Fprintf(&b, "   %s\n", MarkdownText(p.Detail))
+		}
+		if p.TLSVersion != "" {
+			fmt.Fprintf(&b, "   TLS: %s; ALPN: %s; trust: %s; hostname: %s.\n", MarkdownText(p.TLSVersion), MarkdownText(p.ALPN), MarkdownText(p.Trust), MarkdownText(p.Hostname))
+		}
+		for j, c := range p.Chain {
+			fmt.Fprintf(&b, "   Chain item %d: %s to %s. %s %s %s %s\n", j+1, c.NotBefore.Format(time.RFC3339), c.NotAfter.Format(time.RFC3339), MarkdownText(c.Subject), MarkdownText(c.Issuer), MarkdownText(c.Fingerprint), MarkdownText(strings.Join(c.Names, ", ")))
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}

@@ -1,0 +1,114 @@
+package tui
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Jamels/tracr/internal/diagnostics"
+	"github.com/Jamels/tracr/internal/storage"
+	"github.com/charmbracelet/x/ansi"
+	teatest "github.com/charmbracelet/x/exp/teatest/v2"
+)
+
+func press(m *model, r rune) { m.Update(tea.KeyPressMsg{Code: r, Text: string(r)}) }
+
+func TestGuidedDemoKeyboard(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.page != target || m.mode != "Trace connection" {
+		t.Fatalf("%s %s", m.page, m.mode)
+	}
+	if !strings.Contains(m.View().Content, " ]") {
+		t.Fatal("target field closing bracket was clipped")
+	}
+	m.input.SetValue("service")
+	m.Update(tea.PasteMsg{Content: "20q.example"})
+	press(m, '2')
+	if m.page != target || m.input.Value() != "service20q.example2" {
+		t.Fatalf("%s %q", m.page, m.input.Value())
+	}
+	m.Update(tea.WindowSizeMsg{Width: 57, Height: 16})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.page != scope || len(m.plan.Targets) != 1 {
+		t.Fatalf("%s %+v", m.page, m.plan)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.page != result || !m.session.Demo {
+		t.Fatalf("%s %+v", m.page, m.session)
+	}
+	press(m, '1')
+	if m.page != evidence {
+		t.Fatal(m.page)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.evidenceIndex != 1 {
+		t.Fatal(m.evidenceIndex)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.page != result {
+		t.Fatal(m.page)
+	}
+	press(m, '0')
+	if m.page != menu {
+		t.Fatal(m.page)
+	}
+}
+
+func TestMenuRenderAndResize(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
+	v := m.View()
+	if !v.AltScreen || strings.Contains(v.Content, "\x1b") {
+		t.Fatal(v)
+	}
+	golden := filepath.Join("testdata", "menu.txt")
+	got := []byte(v.Content + "\n")
+	if os.Getenv("TRACR_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(golden, got, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("menu rendering changed:\n%s", got)
+	}
+	m.session = diagnostics.Demo(0)
+	m.session.Probes[0].Detail = strings.Repeat("東京e\u0301🙂 ", 40) + "\x1b[2J"
+	m.goTo(evidence)
+	for _, size := range [][2]int{{80, 24}, {100, 30}, {120, 40}, {160, 50}, {45, 13}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		v := m.View()
+		lines := strings.Split(v.Content, "\n")
+		if len(lines) > size[1] || strings.Contains(v.Content, "\x1b") {
+			t.Fatalf("bad frame at %v", size)
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size[0] {
+				t.Fatalf("wrapped at %v: %q", size, line)
+			}
+		}
+		if !strings.Contains(v.Content, "DEMO") || !strings.Contains(v.Content, "[Esc]") {
+			t.Fatalf("missing state/hint: %s", v.Content)
+		}
+	}
+}
+
+func TestTeaNumberedMenu(t *testing.T) {
+	tm := teatest.NewTestModel(t, newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true}), teatest.WithInitialTermSize(80, 24))
+	defer tm.Quit()
+	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Diagnose network")) }, teatest.WithDuration(2*time.Second))
+	tm.Type("3")
+	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Target")) }, teatest.WithDuration(2*time.Second))
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEscape})
+	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Diagnose network")) }, teatest.WithDuration(2*time.Second))
+	tm.Type("0")
+	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+}

@@ -1,0 +1,23 @@
+  TRACR                                                          DEMO / v0.1.0
+  Network diagnostics
+  ----------------------------------------------------------------------------
+
+  > 1  Diagnose network
+    2  Trace connection
+    3  Inspect certificates
+    4  Test application
+    5  Compare recordings
+    6  Saved reports
+    7  Settings
+    0  Exit
+
+
+
+
+
+
+
+
+
+  ----------------------------------------------------------------------------
+  [1-7] Select   [Up/Down] Navigate   [?] Help   [0] Exit

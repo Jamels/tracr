@@ -1,0 +1,81 @@
+package storage
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Jamels/tracr/internal/diagnostics"
+)
+
+func TestPartialLifecyclePermissionsAndRedaction(t *testing.T) {
+	p := t.TempDir()
+	s, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := diagnostics.Demo(4)
+	record.Demo = false
+	record.Targets = []string{"private.network"}
+	record.Label = "private label"
+	record.Probes[0].Detail = "192.168.1.2"
+	if err = s.Save(record, false); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.List()
+	if err != nil || len(rows) != 1 || !rows[0].Partial || rows[0].Label != record.Mode {
+		t.Fatalf("%+v, %v", rows, err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(p, "sessions.sqlite3")
+	meta, err := os.Stat(db)
+	if err != nil || meta.Mode().Perm() != 0600 {
+		t.Fatalf("database permissions: %v %v", meta, err)
+	}
+	b, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"private.network", "private label", "192.168.1.2"} {
+		if strings.Contains(string(b), secret) {
+			t.Errorf("leaked %q", secret)
+		}
+	}
+	s, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.Get(record.ID)
+	if err != nil || !got.Partial || got.Targets[0] != "Endpoint 01" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err = s.Rename(record.ID, "Baseline"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Get(record.ID)
+	if err != nil || got.Label != "Baseline" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err = s.Delete(record.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.List()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}
+
+func TestWriteNewDoesNotOverwrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "export.md")
+	for i := 0; i < 2; i++ {
+		err := WriteNew(path, func(w io.Writer) error { _, err := io.WriteString(w, "report"); return err })
+		if i == 0 && err != nil || i == 1 && !os.IsExist(err) {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+}
