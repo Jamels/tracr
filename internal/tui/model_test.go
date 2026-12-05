@@ -259,3 +259,13 @@ func TestSurveyProgressUsesProfileTestCount(t *testing.T) {
 		t.Fatal("survey progress did not show the profile test count")
 	}
 }
+
+func TestFailedTLSNegotiationEvidence(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{NoColor: true})
+	m.session.Probes = []diagnostics.Probe{{Stage: "TLS", Status: diagnostics.Fail, TLSVersion: "0x0000", Trust: "failed"}}
+	m.goTo(evidence)
+	frame := m.View().Content
+	if strings.Contains(frame, "0x0000") || !strings.Contains(frame, "Protocol     unavailable / ALPN not negotiated") {
+		t.Fatalf("missing unavailable TLS negotiation evidence:\n%s", frame)
+	}
+}

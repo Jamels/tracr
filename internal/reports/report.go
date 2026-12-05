@@ -52,12 +52,37 @@ func Value(p diagnostics.Probe) string {
 	return string(p.Status)
 }
 
+func TLSNegotiation(p diagnostics.Probe) (version, alpn string, show bool) {
+	if p.TLSVersion == "" && p.ALPN == "" && p.Trust == "" && (p.Stage != "TLS" || p.Status == diagnostics.Skipped) {
+		return "", "", false
+	}
+	version, alpn = p.TLSVersion, p.ALPN
+	if version == "" || version == "0x0000" {
+		version = "unavailable"
+	}
+	if alpn == "" {
+		alpn = "not negotiated"
+	}
+	return version, alpn, true
+}
+
 func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 	if !raw {
 		s = s.Redacted()
 	}
 	s.ComparableKey = ""
 	if format == "json" {
+		for i, p := range s.Probes {
+			if p.TLSVersion == "0x0000" {
+				s.Probes = append([]diagnostics.Probe(nil), s.Probes...)
+				for j := i; j < len(s.Probes); j++ {
+					if s.Probes[j].TLSVersion == "0x0000" {
+						s.Probes[j].TLSVersion = ""
+					}
+				}
+				break
+			}
+		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(s)
@@ -118,8 +143,15 @@ func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 		if p.Detail != "" {
 			fmt.Fprintf(&b, "   %s\n", MarkdownText(p.Detail))
 		}
-		if p.TLSVersion != "" {
-			fmt.Fprintf(&b, "   TLS: %s; ALPN: %s; trust: %s; hostname: %s.\n", MarkdownText(p.TLSVersion), MarkdownText(p.ALPN), MarkdownText(p.Trust), MarkdownText(p.Hostname))
+		if version, alpn, show := TLSNegotiation(p); show {
+			fmt.Fprintf(&b, "   TLS: %s; ALPN: %s", MarkdownText(version), MarkdownText(alpn))
+			if p.Trust != "" {
+				fmt.Fprintf(&b, "; trust: %s", MarkdownText(p.Trust))
+			}
+			if p.Hostname != "" {
+				fmt.Fprintf(&b, "; hostname: %s", MarkdownText(p.Hostname))
+			}
+			fmt.Fprintln(&b, ".")
 		}
 		for j, c := range p.Chain {
 			fmt.Fprintf(&b, "   Chain item %d: %s to %s. %s %s %s %s\n", j+1, c.NotBefore.Format(time.RFC3339), c.NotAfter.Format(time.RFC3339), MarkdownText(c.Subject), MarkdownText(c.Issuer), MarkdownText(c.Fingerprint), MarkdownText(strings.Join(c.Names, ", ")))

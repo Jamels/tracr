@@ -82,8 +82,9 @@ def run(binary):
             expect_text(p, "Run checks")
             assert not Fixture.started.is_set(), "fixture contacted before scope confirmation"
             p.send("\r")
-            expect_text(p, "COMPLETE")
-            expect_text(p, "DENIED 403")
+            result_markers = ["COMPLETE", "DENIED 403"]
+            result_markers.pop(p.expect_exact(result_markers, timeout=6))
+            expect_text(p, result_markers[0])
             p.send("1")
             expect_text(p, "Evidence / DNS")
             p.send("\x1b[C" * 3)

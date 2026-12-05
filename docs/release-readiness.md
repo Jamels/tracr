@@ -16,7 +16,8 @@
 | Surface | Status |
 | --- | --- |
 | Linux amd64 | Native PTY and Konsole runs, live loopback diagnostics, and an isolated namespace filtering lab. |
-| macOS amd64/arm64 | Cross-compiled. The separate macOS session owns native reruns; CI is configured, not run on this local branch. |
+| macOS arm64 | The separate session ran the first patch natively on macOS 26.6.2 and found four issues. Native rerun of the updated patch is pending. |
+| macOS amd64 | Cross-compiled only. |
 | Linux arm64 | Cross-compiled only. |
 | Managed proxy/PAC and Wi-Fi | No managed or physical Wi-Fi lab. Unsupported managed routes detected on macOS are not retried directly. |
 | Release archives and Homebrew | Configuration validated locally. The tap, signed/notarized binaries, and hosted release are not available. |
