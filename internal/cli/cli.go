@@ -1,0 +1,237 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"time"
+
+	"charm.land/bubbletea/v2"
+	"github.com/Jamels/tracr/internal/diagnostics"
+	"github.com/Jamels/tracr/internal/reports"
+	"github.com/Jamels/tracr/internal/storage"
+	"github.com/Jamels/tracr/internal/tui"
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+const Version = "0.1.0"
+
+type exitError int
+
+func (e exitError) Error() string { return "diagnostic did not establish a successful outcome" }
+
+func Execute(ctx context.Context) int {
+	cmd := root()
+	err := cmd.ExecuteContext(ctx)
+	var status exitError
+	switch {
+	case err == nil || errors.Is(err, tea.ErrInterrupted):
+		return 0
+	case errors.As(err, &status):
+		return int(status)
+	default:
+		fmt.Fprintln(os.Stderr, "tracr:", diagnostics.Clean(err.Error(), 512))
+		return 1
+	}
+}
+
+func openStore() (*storage.Store, storage.Settings, error) {
+	dir, err := storage.Directory()
+	if err != nil {
+		return nil, storage.Settings{}, errors.New("could not determine a local storage directory")
+	}
+	s, err := storage.Open(dir)
+	if err != nil {
+		return nil, storage.Settings{}, errors.New("could not open local recordings")
+	}
+	cfg, err := s.Settings()
+	if err == nil {
+		err = s.Prune(cfg.Retention)
+	}
+	if err != nil {
+		_ = s.Close()
+		return nil, storage.Settings{}, errors.New("could not initialize local settings or retention")
+	}
+	return s, cfg, nil
+}
+
+func root() *cobra.Command {
+	opts := tui.Options{}
+	start := func(cmd *cobra.Command, demo bool) error {
+		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+			return errors.New("interactive mode requires a terminal; use --help for direct commands")
+		}
+		switch opts.Theme {
+		case "", "grid", "light", "mono", "auto":
+		default:
+			return errors.New("theme must be grid, light, mono or auto")
+		}
+		opts.Demo = demo
+		if demo {
+			return tui.Run(nil, storage.Defaults(), opts)
+		}
+		s, cfg, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		return tui.Run(s, cfg, opts)
+	}
+	cmd := &cobra.Command{
+		Use: "tracr", Short: "Interactive network diagnostics", Version: Version,
+		SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error { return start(c, false) },
+	}
+	cmd.PersistentFlags().StringVar(&opts.Theme, "theme", "", "terminal theme: grid, light, mono or auto")
+	cmd.PersistentFlags().BoolVar(&opts.NoColor, "no-color", false, "disable terminal colors")
+	cmd.PersistentFlags().BoolVar(&opts.ASCII, "ascii", false, "use ASCII interface glyphs")
+	cmd.AddCommand(&cobra.Command{Use: "demo", Short: "Open the guided interface with offline synthetic fixtures", Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error { return start(c, true) }})
+	cmd.AddCommand(&cobra.Command{Use: "version", Short: "Print the TRACR version", Args: cobra.NoArgs,
+		Run: func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), Version) }})
+	cmd.AddCommand(&cobra.Command{Use: "doctor", Short: "Show local diagnostic capabilities without a network request", Args: cobra.NoArgs,
+		Run: func(c *cobra.Command, _ []string) {
+			fmt.Fprintf(c.OutOrStdout(), "TRACR %s · %s/%s\nSystem resolver, TCP, verified TLS, HTTP HEAD, SQLite\nHTTP(S) process proxies supported; native proxy/PAC routing not implemented.\n", Version, runtime.GOOS, runtime.GOARCH)
+		}})
+	cmd.AddCommand(probe("trace", "Trace connection", false), probe("diagnose", "Diagnose network", true), probe("cert", "Inspect certificates", false))
+	profiles := &cobra.Command{Use: "profile", Short: "Work with authorized application endpoint profiles"}
+	profiles.AddCommand(&cobra.Command{Use: "run <profile.json>", Short: "Test the explicit endpoints in a v1 profile", Args: cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			p, err := diagnostics.LoadProfile(args[0])
+			if err != nil {
+				return err
+			}
+			return measure(c, p)
+		}})
+	cmd.AddCommand(profiles, sessions())
+	var format, path string
+	export := &cobra.Command{Use: "export <id>", Short: "Export one saved session", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		s, _, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		r, err := s.Get(a[0])
+		if err != nil {
+			return errors.New("recording not found")
+		}
+		return output(c.OutOrStdout(), path, func(w io.Writer) error { return reports.Write(w, r, format, false) })
+	}}
+	export.Flags().StringVar(&format, "format", "markdown", "markdown or json")
+	export.Flags().StringVar(&path, "output", "", "create a new file rather than writing stdout")
+	cmd.AddCommand(export)
+	var cmpFormat, cmpPath string
+	cmp := &cobra.Command{Use: "compare <baseline-id> <comparison-id>", Short: "Compare compatible recorded observations", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, a []string) error {
+		s, _, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		one, e1 := s.Get(a[0])
+		two, e2 := s.Get(a[1])
+		if e1 != nil || e2 != nil {
+			return errors.New("one or more recordings not found")
+		}
+		return output(c.OutOrStdout(), cmpPath, func(w io.Writer) error { return reports.WriteComparison(w, reports.Compare(one, two), cmpFormat) })
+	}}
+	cmp.Flags().StringVar(&cmpFormat, "format", "markdown", "markdown or json")
+	cmp.Flags().StringVar(&cmpPath, "output", "", "create a new file rather than writing stdout")
+	cmd.AddCommand(cmp)
+	return cmd
+}
+
+func probe(name, mode string, local bool) *cobra.Command {
+	return &cobra.Command{Use: name + " <authorized-host-or-URL>", Short: mode, Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		t, err := diagnostics.ParseTarget(a[0])
+		if err != nil {
+			return err
+		}
+		if name == "cert" && t.URL.Scheme != "https" {
+			return errors.New("certificate inspection requires HTTPS")
+		}
+		return measure(c, diagnostics.Plan{Mode: mode, Targets: []diagnostics.Target{t}, Local: local})
+	}}
+}
+
+func measure(c *cobra.Command, p diagnostics.Plan) error {
+	s, cfg, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if p.Timeout == 0 {
+		p.Timeout = time.Duration(cfg.Timeout) * time.Second
+	}
+	record := diagnostics.NewSession(storage.ID(), p, s.Secret)
+	if err := s.Save(record, cfg.Raw); err != nil {
+		return errors.New("could not start local recording")
+	}
+	var saveErr error
+	record = (diagnostics.Engine{}).Run(c.Context(), p, record, func(diagnostics.Event) {}, func(snap diagnostics.Session) {
+		if err := s.Save(snap, cfg.Raw); err != nil {
+			saveErr = err
+		}
+	})
+	if err := reports.Write(c.OutOrStdout(), record, "json", false); err != nil {
+		return err
+	}
+	if saveErr != nil {
+		return errors.New("could not persist all recording stages")
+	}
+	if record.Partial {
+		return exitError(130)
+	}
+	for _, p := range record.Probes {
+		if p.Status == diagnostics.Fail || p.Status == diagnostics.Denied || p.Status == diagnostics.Timeout || p.Status == diagnostics.Inconclusive || p.Status == diagnostics.Unavailable && p.Stage == "Route" {
+			return exitError(2)
+		}
+	}
+	return nil
+}
+
+func sessions() *cobra.Command {
+	cmd := &cobra.Command{Use: "sessions", Short: "Read local recordings"}
+	cmd.AddCommand(&cobra.Command{Use: "list", Short: "List recent local recordings", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		s, _, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		rows, err := s.List()
+		if err != nil {
+			return errors.New("could not list recordings")
+		}
+		return json.NewEncoder(c.OutOrStdout()).Encode(rows)
+	}})
+	cmd.AddCommand(&cobra.Command{Use: "inspect <id>", Short: "Print a redacted JSON session", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		s, _, err := openStore()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		r, err := s.Get(a[0])
+		if err != nil {
+			return errors.New("recording not found")
+		}
+		return reports.Write(c.OutOrStdout(), r, "json", false)
+	}})
+	return cmd
+}
+
+func output(w io.Writer, path string, write func(io.Writer) error) error {
+	if path == "" {
+		return write(w)
+	}
+	if err := storage.WriteNew(path, write); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("output already exists; nothing was overwritten")
+		}
+		return errors.New("could not write the report; check format and destination")
+	}
+	return nil
+}

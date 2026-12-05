@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Self-hosted service template",
+  "description": "Replace the example URL and expected status with an endpoint you administer.",
+  "timeout_seconds": 5,
+  "endpoints": [
+    { "url": "https://service.example:443/health", "expected_http_status": 204 }
+  ]
+}

@@ -1,0 +1,117 @@
+package reports
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/Jamels/tracr/internal/diagnostics"
+)
+
+type Difference struct {
+	Check      string `json:"check"`
+	Baseline   string `json:"baseline"`
+	Comparison string `json:"comparison"`
+}
+
+type Comparison struct {
+	Schema       int          `json:"schema_version"`
+	Baseline     string       `json:"baseline_id"`
+	Comparison   string       `json:"comparison_id"`
+	Demo         bool         `json:"demo"`
+	Changed      []Difference `json:"changed"`
+	Incomparable []string     `json:"incomparable"`
+	Count        int          `json:"comparable_checks"`
+}
+
+func Compare(a, b diagnostics.Session) Comparison {
+	c := Comparison{Schema: 1, Baseline: a.ID, Comparison: b.ID, Demo: a.Demo || b.Demo, Changed: []Difference{}, Incomparable: []string{}}
+	if a.Demo != b.Demo || a.Schema != b.Schema || a.Platform != b.Platform || a.Mode != b.Mode ||
+		a.ComparableKey == "" || a.ComparableKey != b.ComparableKey || a.TimeoutSeconds != b.TimeoutSeconds ||
+		!slices.Equal(a.Protocols, b.Protocols) {
+		c.Incomparable = append(c.Incomparable, "Targets, platform, configuration, dataset or probe version differ or are unknown.")
+		return c
+	}
+	if !slices.Equal(a.Routes, b.Routes) {
+		c.Incomparable = append(c.Incomparable, "Observed routes differ; stage outcomes and timing are not directly comparable.")
+		return c
+	}
+	if slices.Contains(a.Routes, "Configured HTTP(S) proxy") {
+		c.Incomparable = append(c.Incomparable, "Proxy identity and routing were not retained; path equivalence is not established.")
+		return c
+	}
+	key := func(p diagnostics.Probe) string { return fmt.Sprintf("%02d / %s", p.Endpoint, p.Stage) }
+	available := func(p diagnostics.Probe) bool {
+		switch p.Status {
+		case diagnostics.Unavailable, diagnostics.Skipped, diagnostics.Canceled, diagnostics.Pending, diagnostics.Running:
+			return false
+		}
+		return true
+	}
+	fmtValue := func(p diagnostics.Probe) string {
+		v := Value(p) + " · " + Elapsed(p)
+		if p.Stage == "TLS" {
+			v += " · " + p.Trust
+		}
+		return v
+	}
+	right := map[string]diagnostics.Probe{}
+	for _, p := range b.Probes {
+		right[key(p)] = p
+	}
+	for _, p := range a.Probes {
+		k := key(p)
+		q, ok := right[k]
+		delete(right, k)
+		if !ok || !available(p) || !available(q) {
+			c.Incomparable = append(c.Incomparable, k+" — observation missing or not completed")
+			continue
+		}
+		c.Count++
+		if l, r := fmtValue(p), fmtValue(q); l != r {
+			c.Changed = append(c.Changed, Difference{k, l, r})
+		}
+		if p.Stage == "TLS" && len(p.Chain) > 0 && len(q.Chain) > 0 {
+			fa, fb := p.Chain[0].Fingerprint, q.Chain[0].Fingerprint
+			if fa == "" || fb == "" {
+				c.Incomparable = append(c.Incomparable, k+" — identifying certificate metadata was not retained")
+			} else if fa != fb {
+				c.Changed = append(c.Changed, Difference{k + " leaf fingerprint", "Observed", "Changed; does not establish interception"})
+			}
+		}
+	}
+	for k := range right {
+		c.Incomparable = append(c.Incomparable, k+" — no baseline observation")
+	}
+	slices.Sort(c.Incomparable)
+	return c
+}
+
+func WriteComparison(w io.Writer, c Comparison, format string) error {
+	if format == "json" {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(c)
+	}
+	if format != "markdown" {
+		return fmt.Errorf("format must be markdown or json")
+	}
+	var b strings.Builder
+	fmt.Fprintln(&b, "# TRACR Recording Comparison")
+	if c.Demo {
+		fmt.Fprintln(&b, "\n**DEMO — synthetic data.**")
+	}
+	fmt.Fprintf(&b, "\nBaseline: %s  \nComparison: %s\n\n%d comparable checks; %d changed observations. A difference does not establish a policy change.\n", MarkdownText(c.Baseline), MarkdownText(c.Comparison), c.Count, len(c.Changed))
+	fmt.Fprintln(&b, "\n## Changed observations")
+	for _, d := range c.Changed {
+		fmt.Fprintf(&b, "\n- %s: %s → %s\n", MarkdownText(d.Check), MarkdownText(d.Baseline), MarkdownText(d.Comparison))
+	}
+	fmt.Fprintln(&b, "\n## Missing or incomparable")
+	for _, s := range c.Incomparable {
+		fmt.Fprintf(&b, "\n- %s\n", MarkdownText(s))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
