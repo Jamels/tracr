@@ -48,6 +48,10 @@ def run(binary):
             expect_text(p, "Network Policy Survey")
             p.send("1")
             expect_text(p, "Profile")
+            p.send("missing.survey.json\r")
+            expect_text(p, "could not open survey profile")
+            assert not Fixture.started.is_set(), "invalid profile started a request"
+            p.sendcontrol("u")
             p.send("survey.json\r")
             expect_text(p, base + "/denied")
             expect_text(p, "Run checks")
@@ -111,8 +115,26 @@ def run(binary):
         rows = json.loads(subprocess.check_output([binary, "sessions", "list"], env=env, cwd=temp))
         assert len(rows) == 3 and rows[0]["Partial"] and not rows[1]["Partial"] and not rows[2]["Partial"]
         assert re.fullmatch(r"[0-9a-f]{24}", rows[0]["ID"])
+        p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8", dimensions=(30, 100))
+        try:
+            expect_text(p, "Network Policy Survey")
+            p.send("7")
+            expect_text(p, "Network name")
+            p.send("n")
+            expect_text(p, "Name network")
+            p.send("Loopback lab\r")
+            expect_text(p, "Saved reports")
+            expect_text(p, "Loopback lab")
+            p.sendcontrol("c")
+            expect_text(p, "\x1b[?1049l")
+            p.expect(pexpect.EOF)
+        finally:
+            p.close(force=True)
+        saved = json.loads(subprocess.check_output([binary, "export", rows[0]["ID"], "--format", "json"], env=env, cwd=temp))
+        assert "network" not in saved and "friendly_network" not in saved
         print("PASS: alternate-screen entry/restore, arrow and number navigation, scope gate, live DNS/TCP/HTTP 403, evidence, Markdown, resize, cancel, Ctrl+C and persisted partial.")
         print("PASS: survey profile scope gate, live HTTP denial, row evidence, repeat scope and redacted JSON.")
+        print("PASS: invalid profile stays in terminal; restarted Saved reports allows a local network name without exporting it.")
 
 
 def verify_quic_terminal_warning(binary):
