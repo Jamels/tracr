@@ -233,9 +233,13 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 	mu.Lock()
 	defer mu.Unlock()
 	closed = true
+	tlsCanceled := false
 	if tlsApplicable && tlsProbe == nil {
 		p := result("TLS", Unavailable, "Separate origin TLS handshake timing not available", "HTTP transport", "Proxy negotiation or proxy TLS could not be isolated.")
-		if resp != nil && resp.TLS != nil {
+		if !tlsStart.IsZero() && errors.Is(err, context.Canceled) {
+			p = measured(result("TLS", Canceled, "", "Go TLS verifier", ""), tlsStart, err)
+			tlsCanceled = true
+		} else if resp != nil && resp.TLS != nil {
 			p.Status, p.Observation = Pass, "TLS negotiated and validated; separate timing unavailable"
 			p.TLSVersion, p.ALPN = tls.VersionName(resp.TLS.Version), resp.TLS.NegotiatedProtocol
 			p.Trust, p.Hostname = "validated", "validated"
@@ -244,7 +248,7 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 		add(p)
 	}
 	if httpStart.IsZero() {
-		if proxy == nil || tlsProbe != nil {
+		if proxy == nil || tlsProbe != nil || tlsCanceled {
 			skipStages(index, target, add, "HTTP")
 			return
 		}
@@ -312,6 +316,7 @@ func measured(p Probe, start time.Time, err error) Probe {
 	switch {
 	case errors.Is(err, context.Canceled):
 		p.Status, p.Category, p.Observation = Canceled, "canceled", "Canceled before completion"
+		p.Limitation = ""
 	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
 		p.Status, p.Category, p.Observation = Timeout, "timeout", "Probe timed out"
 		p.Limitation = "A timeout does not establish intentional filtering."
