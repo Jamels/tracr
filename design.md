@@ -72,7 +72,7 @@ Running `tracr` in a supported interactive terminal enters an alternate-screen T
 
 | Key | Behavior |
 | --- | --- |
-| `1`-`7` | Immediately activate the displayed numbered option on menu screens |
+| `1`-`8` | Immediately activate the displayed numbered option on menu screens |
 | Up/Down | Move selection without animation |
 | Enter | Activate selection or submit a text field |
 | Escape | Back one level; cancel current field/modal without discarding previously saved work |
@@ -96,17 +96,18 @@ TRACR                                           v0.1.0
 Network diagnostics
 -------------------------------------------------------
 
- > 1  Diagnose network
-   2  Trace connection
-   3  Inspect certificates
-   4  Test application
-   5  Compare recordings
-   6  Saved reports
-   7  Settings
+ > 1  Network Policy Survey
+   2  Diagnose network
+   3  Trace connection
+   4  Inspect certificates
+   5  Test application
+   6  Compare recordings
+   7  Saved reports
+   8  Settings
    0  Exit
 
 -------------------------------------------------------
-[1-7] Select   [Up/Down] Navigate   [?] Help   [0] Exit
+[1-8] Select   [Up/Down] Navigate   [?] Help   [0] Exit
 ```
 
 At 80x24 show all options without scrolling. The highlighted row uses a subtle surface fill or inverse foreground plus a focus marker. No large centered hero, stats summary or repeated subtitles.
@@ -171,6 +172,25 @@ The source of the denial is unconfirmed.
 ```
 
 A 403 is an observed denial, not proof of a firewall. A timeout is a failed probe, not proof of filtering. Make `PASS`, `FAIL`, `DENIED`, `TIMEOUT`, `N/A`, `SKIP`, `CANCELED` and uncertainty distinct; display observed protocol response codes when relevant.
+
+### Network Policy Survey
+
+Option 1 accepts a local profile path or a blank entry for the default. Before running, show the profile, destination and test for each row, per-test timeout, and route limits. Keep the confirmation key behavior and minimum terminal size used by other live modes.
+
+```text
+TRACR / Network Policy Survey                                     COMPLETE
+--------------------------------------------------------------------------
+Can't determine what is filtering. The table shows observations and gaps.
+
+Test                Outcome            Evidence            Interpretation
+>01 / https         available          HTTP 200            HEAD succeeded
+ 01 / http3         timed out          Probe timed out     UDP may be dropped
+ 02 / websocket     explicitly denied  HTTP 403            Source unknown
+--------------------------------------------------------------------------
+[Enter] Detail   [R] Repeat   [E] Export   [Esc] Back   [0] Menu
+```
+
+Use semantic outcome colors, monochrome labels, and a stacked row layout when the columns do not fit. Up/Down selects a row, Enter inspects full evidence, and R shows scope for just that test before repeating. Compare saved survey outcomes per test/destination. Never attribute a failed test to an intentional firewall action.
 
 ### E. Evidence detail
 

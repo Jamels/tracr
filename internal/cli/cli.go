@@ -98,7 +98,7 @@ func root() *cobra.Command {
 		Run: func(c *cobra.Command, _ []string) {
 			fmt.Fprintf(c.OutOrStdout(), "TRACR %s · %s/%s\nSystem resolver, TCP, verified TLS, HTTP HEAD, SQLite\nHTTP(S) process proxies supported; native proxy/PAC routing not implemented.\n", Version, runtime.GOOS, runtime.GOARCH)
 		}})
-	cmd.AddCommand(probe("trace", "Trace connection", false), probe("diagnose", "Diagnose network", true), probe("cert", "Inspect certificates", false))
+	cmd.AddCommand(survey(), probe("trace", "Trace connection", false), probe("diagnose", "Diagnose network", true), probe("cert", "Inspect certificates", false))
 	profiles := &cobra.Command{Use: "profile", Short: "Work with authorized application endpoint profiles"}
 	profiles.AddCommand(&cobra.Command{Use: "run <profile.json>", Short: "Test the explicit endpoints in a v1 profile", Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -158,12 +158,40 @@ func probe(name, mode string, local bool) *cobra.Command {
 	}}
 }
 
+func survey() *cobra.Command {
+	var profile string
+	cmd := &cobra.Command{Use: "survey", Short: diagnostics.SurveyMode, Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if profile != "" {
+			p, err := diagnostics.LoadSurveyProfile(profile)
+			if err != nil {
+				return err
+			}
+			return measure(c, p)
+		}
+		return measure(c, diagnostics.Plan{Mode: diagnostics.SurveyMode})
+	}}
+	cmd.Flags().StringVar(&profile, "profile", "", "local survey profile (default: built-in survey)")
+	return cmd
+}
+
 func measure(c *cobra.Command, p diagnostics.Plan) error {
 	s, cfg, err := openStore()
 	if err != nil {
 		return err
 	}
 	defer s.Close()
+	if p.Mode == diagnostics.SurveyMode {
+		if len(p.Survey) == 0 {
+			p, err = diagnostics.DefaultSurvey(cfg.Target, cfg.Timeout)
+			if err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(c.ErrOrStderr(), "%s: %s (%d s per test)\n", p.Mode, p.Profile, int(p.Timeout.Seconds()))
+		for _, check := range p.Survey {
+			fmt.Fprintf(c.ErrOrStderr(), "%02d / %s — %s\n", check.Endpoint, check.Test, p.SurveyScope(check))
+		}
+	}
 	if p.Timeout == 0 {
 		p.Timeout = time.Duration(cfg.Timeout) * time.Second
 	}
@@ -187,6 +215,9 @@ func measure(c *cobra.Command, p diagnostics.Plan) error {
 		return exitError(130)
 	}
 	for _, p := range record.Probes {
+		if p.Outcome != "" && p.Outcome != diagnostics.Available {
+			return exitError(2)
+		}
 		if p.Status == diagnostics.Fail || p.Status == diagnostics.Denied || p.Status == diagnostics.Timeout || p.Status == diagnostics.Inconclusive || p.Status == diagnostics.Unavailable && p.Stage == "Route" {
 			return exitError(2)
 		}

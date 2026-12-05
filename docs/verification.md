@@ -16,6 +16,8 @@ python testdata/verify_pty.py ./tracr  # Python with pexpect
 
 All commands completed successfully. Govulncheck reported `No vulnerabilities found.` Direct local fixtures cover HTTP semantics, TLS validation and failure cases, cancellation, unavailable measurements, privacy, comparison and SQLite. The PTY check verified terminal restoration, arrow/number navigation, explicit scope, live system DNS/TCP/HTTP 403, evidence, Markdown, resize, Escape cancellation and a persisted partial recording. Konsole captures show both synthetic fixtures and an authorized loopback request with a deliberately slow fixture.
 
+The survey PTY run also verified scope gating, an HTTP denial, row detail, repeat scope and redacted JSON. Separate Go fixtures exercise a verified loopback QUIC/HTTP/3 server, a silent UDP sink, cancellation, a WebSocket Upgrade and an IPv6 loopback listener.
+
 Pure-Go builds (`GOOS=… GOARCH=… CGO_ENABLED=0 go build -trimpath ./cmd/tracr`) also completed for Darwin arm64/amd64 and Linux arm64. Those are compilation checks, not native runtime claims. Mac network and terminal behavior still need native verification. The CI workflow requests a native macOS test runner.
 
 ## Terminal views
@@ -23,6 +25,7 @@ Pure-Go builds (`GOOS=… GOARCH=… CGO_ENABLED=0 go build -trimpath ./cmd/trac
 | Screen | Capture |
 | --- | --- |
 | Main and target | [Main](screenshots/main.png), [Target](screenshots/target.png), [Scope](screenshots/scope.png) |
+| Network Policy Survey demo | [Scope](screenshots/survey-scope.png), [Results](screenshots/survey-results.png) |
 | Real loopback | [Active](screenshots/running.png), [Result](screenshots/loopback-result.png) |
 | Demo outcomes and evidence | [Success](screenshots/result-pass.png), [Denial](screenshots/result-denied.png), [HTTP evidence](screenshots/evidence.png), [Certificate](screenshots/certificate.png) |
 | Reports and comparison | [Reports](screenshots/saved.png), [Comparison](screenshots/comparison.png), [Empty](screenshots/empty.png), [Error](screenshots/error.png) |

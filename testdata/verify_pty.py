@@ -37,12 +37,42 @@ def run(binary):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1", XDG_DATA_HOME=temp)
         base = f"http://localhost:{server.server_port}"
+        Path(temp, "survey.json").write_text(json.dumps({
+            "version": 1, "name": "Loopback survey", "timeout_seconds": 5,
+            "endpoints": [{"url": base + "/denied", "tests": ["http"]}],
+        }))
         p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8", dimensions=(24, 80))
         try:
             expect_text(p, "\x1b[?1049h")
-            expect_text(p, "Diagnose network")
-            p.send("\x1b[B\r")
+            expect_text(p, "Network Policy Survey")
+            p.send("1")
+            expect_text(p, "Profile")
+            p.send("survey.json\r")
+            expect_text(p, base + "/denied")
+            expect_text(p, "Run checks")
+            assert not Fixture.started.is_set(), "survey contacted fixture before confirmation"
+            p.send("\r")
+            expect_text(p, "explicitly denied")
+            p.send("\r")
+            expect_text(p, "Evidence / http")
+            expect_text(p, "HTTP 403")
+            p.send("\x1b")
+            expect_text(p, "Repeat")
+            p.send("r")
+            expect_text(p, "Scope: 1 tests")
+            p.send("\x1b")
+            expect_text(p, "Export")
+            p.send("e2")
+            expect_text(p, "Exported")
+            survey = json.loads(next(Path(temp).glob("tracr-*.json")).read_text())
+            assert survey["targets"] == ["Endpoint 01"]
+            assert survey["probes"][0]["survey_outcome"] == "explicitly denied"
+            p.send("0")
+            expect_text(p, "Network Policy Survey")
+            Fixture.started.clear()
+            p.send("\x1b[B\x1b[B\r")
             expect_text(p, "Target")
+            p.sendcontrol("u")
             p.send(base + "/denied\r")
             expect_text(p, "Run checks")
             assert not Fixture.started.is_set(), "fixture contacted before scope confirmation"
@@ -59,8 +89,9 @@ def run(binary):
             expect_text(p, "Exported")
             report = next(Path(temp).glob("tracr-*.md")).read_text()
             assert "403" in report and "source is unconfirmed" in report and "localhost" not in report
-            p.send("02")
+            p.send("03")
             expect_text(p, "Target")
+            p.sendcontrol("u")
             p.send(base + "/slow\r")
             expect_text(p, "Run checks")
             Fixture.started.clear()
@@ -77,9 +108,10 @@ def run(binary):
             p.close(force=True)
         assert p.exitstatus == 0, p.exitstatus
         rows = json.loads(subprocess.check_output([binary, "sessions", "list"], env=env, cwd=temp))
-        assert len(rows) == 2 and rows[0]["Partial"] and not rows[1]["Partial"]
+        assert len(rows) == 3 and rows[0]["Partial"] and not rows[1]["Partial"] and not rows[2]["Partial"]
         assert re.fullmatch(r"[0-9a-f]{24}", rows[0]["ID"])
         print("PASS: alternate-screen entry/restore, arrow and number navigation, scope gate, live DNS/TCP/HTTP 403, evidence, Markdown, resize, cancel, Ctrl+C and persisted partial.")
+        print("PASS: survey profile scope gate, live HTTP denial, row evidence, repeat scope and redacted JSON.")
 
 
 if __name__ == "__main__":

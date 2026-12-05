@@ -18,7 +18,7 @@ import (
 func press(m *model, r rune) { m.Update(tea.KeyPressMsg{Code: r, Text: string(r)}) }
 
 func TestLiveTargetPrefillRequiresScopeConfirmation(t *testing.T) {
-	for _, key := range []rune{'1', '2', '3'} {
+	for _, key := range []rune{'2', '3', '4'} {
 		for _, tc := range []struct{ saved, want string }{
 			{"", "google.com"},
 			{"https://service.example/ready", "https://service.example/ready"},
@@ -40,6 +40,7 @@ func TestLiveTargetPrefillRequiresScopeConfirmation(t *testing.T) {
 
 func TestGuidedDemoKeyboard(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.page != target || m.mode != "Trace connection" {
@@ -171,10 +172,47 @@ func TestTeaNumberedMenu(t *testing.T) {
 	tm := teatest.NewTestModel(t, newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true}), teatest.WithInitialTermSize(80, 24))
 	defer tm.Quit()
 	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Diagnose network")) }, teatest.WithDuration(2*time.Second))
-	tm.Type("3")
+	tm.Type("4")
 	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Target")) }, teatest.WithDuration(2*time.Second))
 	tm.Send(tea.KeyPressMsg{Code: tea.KeyEscape})
 	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("Diagnose network")) }, teatest.WithDuration(2*time.Second))
 	tm.Type("0")
 	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+}
+
+func TestSurveyDemoScopeTableDetailAndRepeat(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
+	press(m, '1')
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.page != scope || m.plan.Mode != diagnostics.SurveyMode || !strings.Contains(m.View().Content, "wss://service.example:443/socket") {
+		t.Fatal("survey must show the destination and tests before running")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	frame := m.View().Content
+	for _, want := range []string{"Can't determine", "Test", "Outcome", "Evidence", "Interpretation", "timed out", "explicitly denied"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("survey table missing %q", want)
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.page != evidence || m.session.Probes[m.evidenceIndex].Stage != "https" {
+		t.Fatal("did not open the selected row")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	press(m, 'r')
+	if m.page != scope || len(m.pendingSurvey.Survey) != 1 || m.pendingSurvey.Survey[0].Test != "https" {
+		t.Fatal("repeat did not require confirmation for only the selected row")
+	}
+}
+
+func TestSurveyProgressUsesProfileTestCount(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{NoColor: true})
+	m.plan = diagnostics.DemoSurveyPlan()
+	m.session = diagnostics.DemoSurvey(m.plan)
+	m.goTo(running)
+	if !strings.Contains(m.View().Content, "7 of 7") {
+		t.Fatal("survey progress did not show the profile test count")
+	}
 }

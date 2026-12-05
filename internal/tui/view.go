@@ -87,7 +87,7 @@ func hints(values ...string) string {
 func (m *model) footer() string {
 	switch m.page {
 	case menu:
-		return hints("1-7", "Select", up+"/"+down, "Navigate", question, "Help", zero, "Exit")
+		return hints("1-8", "Select", up+"/"+down, "Navigate", question, "Help", zero, "Exit")
 	case target, edit, rename:
 		return hints(enter, "Continue", escape, "Back", interrupt, "Exit")
 	case scope:
@@ -95,6 +95,12 @@ func (m *model) footer() string {
 	case running:
 		return hints(escape, "Cancel", interrupt, "Exit")
 	case result:
+		if m.session.Mode == diagnostics.SurveyMode {
+			if m.width < 60 {
+				return hints("Enter", "Detail", "R", "Repeat", "E", "Export", "0", "Menu")
+			}
+			return hints("Enter", "Detail", "R", "Repeat", "E", "Export", "Esc", "Back", "0", "Menu")
+		}
 		return hints("1-3", "Select", "PgUp/PgDn", "Scroll", escape, "Back", zero, "Menu")
 	case evidence:
 		return hints("Left/Right", "Stage", "Up/Down", "Scroll", escape, "Back", zero, "Menu")
@@ -102,12 +108,12 @@ func (m *model) footer() string {
 		return hints("E", "Export", "Up/Down", "Scroll", escape, "Back", zero, "Menu")
 	case compare:
 		if len(m.rows) == 0 {
-			return hints("1", "Diagnose", escape, "Back", zero, "Menu")
+			return hints("1", "Survey", escape, "Back", zero, "Menu")
 		}
 		return hints(enter, "Select", "Up/Down", "Navigate", escape, "Back", zero, "Menu")
 	case list:
 		if len(m.rows) == 0 {
-			return hints("1", "Diagnose", escape, "Back", zero, "Menu")
+			return hints("1", "Survey", escape, "Back", zero, "Menu")
 		}
 		if m.opts.Demo {
 			return hints(enter, "Inspect", "E", "Export", zero, "Menu")
@@ -149,7 +155,11 @@ func (m *model) View() tea.View {
 		right = reports.Badge(m.session)
 	}
 	if m.page == running {
-		right = fmt.Sprintf("%d of %d", len(m.session.Probes), 4*len(m.plan.Targets)+m.localCount())
+		if m.plan.Mode == diagnostics.SurveyMode {
+			right = fmt.Sprintf("%d of %d", len(m.session.Probes), len(m.plan.Survey))
+		} else {
+			right = fmt.Sprintf("%d of %d", len(m.session.Probes), 4*len(m.plan.Targets)+m.localCount())
+		}
 	}
 	if m.opts.Demo {
 		if right != "" {
@@ -223,6 +233,72 @@ func (m *model) localCount() int {
 	return 0
 }
 
+func (m *model) surveyRows(w, h int, t theme) []string {
+	var lines []string
+	add := func(s string) { lines = append(lines, s) }
+	long := func(s string) { lines = append(lines, strings.Split(ansi.Wrap(m.widthText(s), w, ""), "\n")...) }
+	var probes []diagnostics.Probe
+	if m.page == running {
+		probes = m.session.Probes
+		if m.active.Stage != "" {
+			long(fmt.Sprintf("Running %02d / %s", m.active.Endpoint, m.active.Stage))
+		} else {
+			add("Preparing survey.")
+		}
+	} else {
+		long(m.session.SurveySummary)
+		probes = m.session.Probes
+	}
+	add("")
+	wide := w >= 75
+	span := (w - 41) / 2
+	format := func(test, outcome, evidence, interpretation string) string {
+		return fmt.Sprintf("%-20s %-18s %-*s %s", test, outcome, span, m.clip(evidence, span), m.clip(interpretation, max(1, w-span-41)))
+	}
+	if wide {
+		add(paint(format("Test", "Outcome", "Evidence", "Interpretation"), t.accent))
+	} else {
+		add(paint("Test / Outcome · Evidence · Interpretation", t.accent))
+	}
+	per := 1
+	if !wide {
+		per = 3
+	}
+	count := max(1, (h-len(lines)-2)/per)
+	from := max(0, len(probes)-count)
+	if m.page != running {
+		from = min(from, max(0, m.row-count+1))
+	}
+	for i := from; i < min(len(probes), from+count); i++ {
+		p := probes[i]
+		mark := " "
+		if m.page == result && i == m.row {
+			mark = ">"
+		}
+		label := fmt.Sprintf("%s%02d / %s", mark, p.Endpoint, p.Stage)
+		color := t.muted
+		switch p.Outcome {
+		case diagnostics.Available:
+			color = t.success
+		case diagnostics.Unreachable:
+			color = t.failure
+		case diagnostics.ExplicitDenied, diagnostics.TimedOut, diagnostics.Indeterminate:
+			color = t.warning
+		}
+		if wide {
+			add(paint(format(label, p.Outcome, p.Observation, p.Interpretation), color))
+		} else {
+			add(paint(label+" / "+p.Outcome, color))
+			add("  " + m.clip(p.Observation, w-2))
+			add("  " + m.clip(p.Interpretation, w-2))
+		}
+	}
+	if m.page == result && len(probes) > 0 {
+		add(fmt.Sprintf("Rows %d–%d of %d  ·  Up/Down to select", from+1, min(len(probes), from+count), len(probes)))
+	}
+	return lines
+}
+
 func (m *model) body(w, h int, t theme) []string {
 	var lines []string
 	add := func(s string) { lines = append(lines, s) }
@@ -261,7 +337,10 @@ func (m *model) body(w, h int, t theme) []string {
 		if m.page == rename {
 			label = "Label"
 		}
-		if m.page == target && m.mode == modules[3] {
+		if m.page == target && m.mode == modules[profileModule] {
+			label = "Profile"
+		}
+		if m.page == target && m.mode == diagnostics.SurveyMode {
 			label = "Profile"
 		}
 		field := paint("[", t.accent) + " " + ansi.Strip(m.input.View()) + " " + paint("]", t.accent)
@@ -269,12 +348,30 @@ func (m *model) body(w, h int, t theme) []string {
 		add("")
 		if m.page == edit {
 			long(m.fieldDescription())
-		} else if m.mode == modules[3] {
+		} else if m.mode == diagnostics.SurveyMode {
+			long("Enter a local survey JSON profile path or leave blank for the default. Review destinations and tests before confirming.")
+		} else if m.mode == modules[profileModule] {
 			long("Use a local v1 JSON profile. Its endpoints will be shown before any request.")
 		} else {
 			long("Enter an authorized destination. No requests are sent until you confirm.")
 		}
 	case scope:
+		if m.plan.Mode == diagnostics.SurveyMode || m.pendingSurvey.Mode == diagnostics.SurveyMode {
+			plan := m.plan
+			if m.pendingSurvey.Mode == diagnostics.SurveyMode {
+				plan = m.pendingSurvey
+			}
+			long("Profile: " + plan.Profile)
+			long(fmt.Sprintf("Scope: %d tests; %d s per test. Review every row before running.", len(plan.Survey), int(plan.Timeout.Seconds())))
+			for _, check := range plan.Survey {
+				long(fmt.Sprintf("%02d / %s — %s", check.Endpoint, check.Test, plan.SurveyScope(check)))
+			}
+			long("No redirects, authentication or direct fallback around configured routes. Authorized destinations only.")
+			if m.opts.Demo {
+				add("Offline demo. No network activity.")
+			}
+			break
+		}
 		if m.plan.Profile != "" {
 			long("Profile: " + m.plan.Profile)
 			if m.plan.Description != "" {
@@ -300,6 +397,10 @@ func (m *model) body(w, h int, t theme) []string {
 			add("Demo only. No network activity.")
 		}
 	case running, result:
+		if m.session.Mode == diagnostics.SurveyMode {
+			lines = m.surveyRows(w, h, t)
+			break
+		}
 		if len(m.session.Targets) > 0 {
 			add(strings.Join(m.session.Targets, "  /  "))
 		}
@@ -311,7 +412,8 @@ func (m *model) body(w, h int, t theme) []string {
 				probes = append(probes, m.active)
 			}
 			for i := range m.plan.Targets {
-				for _, stage := range []string{"DNS", "TCP", "TLS", "HTTP"} {
+				stages := []string{"DNS", "TCP", "TLS", "HTTP"}
+				for _, stage := range stages {
 					found := false
 					for _, p := range probes {
 						if p.Endpoint == i+1 && p.Stage == stage {
@@ -386,6 +488,15 @@ func (m *model) body(w, h int, t theme) []string {
 			long("Route        " + m.session.Routes[p.Endpoint-1])
 		}
 		long("Elapsed      " + reports.Elapsed(p))
+		if p.Outcome != "" {
+			if p.Endpoint > 0 && p.Endpoint <= len(m.session.Targets) {
+				long("Destination  " + m.session.Targets[p.Endpoint-1])
+			}
+			long("Interpretation  " + p.Interpretation)
+			if p.AltSvcH3 != "" {
+				long("Alt-Svc h3   " + p.AltSvcH3)
+			}
+		}
 		for _, f := range m.session.Findings {
 			if f.Probe == m.evidenceIndex {
 				long("Confidence   " + f.Confidence)
@@ -428,7 +539,7 @@ func (m *model) body(w, h int, t theme) []string {
 		if len(m.rows) == 0 {
 			add("No recordings yet.")
 			add("")
-			add("  1  Diagnose network")
+			add("  1  Network Policy Survey")
 			break
 		}
 		if m.page == compare {
