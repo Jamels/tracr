@@ -56,7 +56,7 @@ func TestSurveyNetworkOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		err        error
-	}{{"ICMP unreachable", Unreachable, syscall.EHOSTUNREACH}, {"reset", ExplicitDenied, syscall.ECONNRESET}, {"generic", Indeterminate, errors.New("fixture error")}} {
+	}{{"ICMP unreachable", Unreachable, syscall.EHOSTUNREACH}, {"reset", Unreachable, syscall.ECONNRESET}, {"generic", Indeterminate, errors.New("fixture error")}} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := Engine{surveyDial: func(context.Context, string, string) (net.Conn, error) { return nil, tc.err }}
 			s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, h.URL, "ipv4", "ipv6"))
@@ -171,7 +171,7 @@ func TestSurveyFamilyAggregatesAddressOutcomes(t *testing.T) {
 	}{
 		{"refusal then timeout", []error{refused, timedOut}, Indeterminate, []string{"Address 1: Connection refused", "Address 2: Probe timed out"}},
 		{"timeout then refusal", []error{timedOut, refused}, Indeterminate, []string{"Address 1: Probe timed out", "Address 2: Connection refused"}},
-		{"all refusals", []error{refused, refused}, ExplicitDenied, nil},
+		{"all refusals", []error{refused, refused}, Unreachable, nil},
 		{"all timeouts", []error{timedOut, timedOut}, TimedOut, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

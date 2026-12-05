@@ -168,7 +168,7 @@ func surveyError(ctx context.Context, p Probe, err error) Probe {
 		if errors.Is(err, syscall.ECONNRESET) {
 			evidence = "Connection reset"
 		}
-		return surveyResult(p, ExplicitDenied, evidence, "Active rejection observed; a closed service and an intermediary can produce the same result.")
+		return surveyResult(p, Unreachable, evidence, "The connection failed; this does not establish intentional blocking.")
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.As(err, &dns) && dns.IsNotFound:
 		return surveyResult(p, Unreachable, "No route or destination address", "The destination could not be reached; the cause is unknown.")
 	default:
@@ -299,12 +299,13 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 		}
 		return failure
 	case "tls_validation":
-		p.Source = "Go TLS verifier"
+		p.Source = "TCP connect"
 		conn, err := e.surveyConnect(ctx, "tcp", u.Host)
 		if err != nil {
 			return surveyError(ctx, p, err)
 		}
 		defer conn.Close()
+		p.Source = "Go TLS verifier"
 		client := tls.Client(conn, &tls.Config{ServerName: host, RootCAs: e.roots})
 		if err := client.HandshakeContext(ctx); err != nil {
 			return surveyError(ctx, p, err)
@@ -339,9 +340,8 @@ func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Pr
 	}
 	defer tr.CloseIdleConnections()
 	var accept string
-	p.Source = "HTTP response"
+	p.Source = "HTTP transport"
 	if p.Stage == "websocket" {
-		p.Source = "WebSocket Upgrade response"
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return surveyError(ctx, p, err)
@@ -365,9 +365,24 @@ func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Pr
 			}
 			return surveyResult(p, outcome, fmt.Sprintf("Proxy CONNECT returned HTTP %d", code), "The configured proxy did not establish a tunnel; no direct fallback was attempted.")
 		}
+		var dns *net.DNSError
+		var op *net.OpError
+		var verify *tls.CertificateVerificationError
+		switch {
+		case errors.As(err, &dns):
+			p.Source = "System resolver"
+		case errors.As(err, &op) && op.Op == "dial":
+			p.Source = "TCP connect"
+		case errors.As(err, &verify):
+			p.Source = "Go TLS verifier"
+		}
 		return surveyError(ctx, p, err)
 	}
 	defer resp.Body.Close()
+	p.Source = "HTTP response"
+	if p.Stage == "websocket" {
+		p.Source = "WebSocket Upgrade response"
+	}
 	p.HTTPStatus = resp.StatusCode
 	evidence := fmt.Sprintf("HTTP %d", resp.StatusCode)
 	if p.Stage == "https" {
@@ -484,7 +499,7 @@ func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Pro
 			tcp = "not measured"
 		}
 		p.Interpretation = "UDP 443/QUIC may be blocked or dropped; HTTPS over TCP: " + tcp + "."
-	case p.Outcome == ExplicitDenied, p.Outcome == Unreachable:
+	case p.Outcome == Unreachable:
 		p = surveyResult(p, Unreachable, "UDP 443 connection or reachability error", "QUIC could not reach the destination; the error does not identify a policy.")
 	case p.AltSvcH3 != "advertised" && p.Trust == "":
 		p = surveyResult(p, Indeterminate, "No verified QUIC handshake; no HTTP/3 advertisement observed", "The service may not support HTTP/3; the cause is unknown.")

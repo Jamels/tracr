@@ -16,7 +16,7 @@ The PTY command was `python testdata/verify_pty.py /home/ubuntu/tracr-readiness`
 ### Controlled lab
 
 - `go test -v ./internal/diagnostics ./internal/reports`: a loopback resolver sent real DNS replies for a sinkhole address and NXDOMAIN, and a closed loopback TCP port refused the connection. TLS fixtures covered untrusted chains, expired certificates and hostname mismatch; an HTTPS proxy offering HTTP/2 received HTTP/1.1 CONNECT and returned 407. Local QUIC fixtures exercised real HTTP/3 and silent UDP.
-- Native `tracr survey --profile drop.json` in an unprivileged isolated user/network namespace (`unshare -Urn`): brought up only loopback and used `iptables -A OUTPUT -o lo -p tcp --dport 39451 -j DROP`. The two authorized IPv4 checks reported `timed out / Probe timed out` on 39451 and `explicitly denied / Connection refused` on 39452. The DROP counter showed 1 packet (60 bytes). No host firewall changes were made.
+- Native `tracr survey --profile drop.json` in an unprivileged isolated user/network namespace (`unshare -Urn`): brought up only loopback and used `iptables -A OUTPUT -o lo -p tcp --dport 39451 -j DROP`. The two authorized IPv4 checks reported `timed out / Probe timed out` on 39451 and `unreachable / Connection refused` on 39452, both from TCP connect. The DROP counter showed 1 packet (60 bytes). No host firewall changes were made.
 - Comparison tests confirm that compatible survey outcomes can change across recordings; a changed issuer is only called possible TLS interception when retained evidence shows two validated, matching-target observations on different direct and proxy routes. A synthetic comparison exercises this rule; no production interception or managed PAC deployment was tested.
 
 ### Release checks
