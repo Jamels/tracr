@@ -2,8 +2,6 @@
 
 Interactive network diagnostics for macOS and Linux. Survey observed network restrictions across authorized destinations, inspect the evidence, save a baseline and export a report without leaving the terminal.
 
-Captured natively in Apple Terminal on macOS 26.6.2 (arm64) using local diagnostic fixtures. Identifying values are redacted in the images.
-
 | | |
 | --- | --- |
 | ![Numbered TRACR main menu with Network Policy Survey selected](docs/screenshots/macos-menu.png)<br>**Main menu** | ![Network Policy Survey results with outcomes, evidence and interpretations](docs/screenshots/macos-survey.png)<br>**Network Policy Survey** |
