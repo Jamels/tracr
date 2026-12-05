@@ -163,6 +163,8 @@ func (m *model) form(p screen, value, placeholder string) tea.Cmd {
 
 func (m *model) isEditing() bool { return m.page == target || m.page == edit || m.page == rename }
 
+func (m *model) tooSmall() bool { return m.width < 48 || m.height < 16 }
+
 func (m *model) inputWidth() int { return min(62, max(16, m.width-18)) }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -253,7 +255,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		cmd = m.key(x)
 	case tea.PasteMsg:
-		if m.isEditing() {
+		if m.isEditing() && !m.tooSmall() {
 			m.input, cmd = m.input.Update(tea.PasteMsg{Content: diagnostics.Clean(x.Content, 2048)})
 		}
 	}
@@ -269,6 +271,17 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return tea.Quit
+	}
+	if m.tooSmall() {
+		switch s {
+		case quit:
+			if m.page != running {
+				return tea.Quit
+			}
+		case escape:
+		default:
+			return nil
+		}
 	}
 	if m.isEditing() {
 		switch s {
