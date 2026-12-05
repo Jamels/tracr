@@ -206,7 +206,12 @@ func (m *model) View() tea.View {
 	for len(lines) < h-3 {
 		lines = append(lines, "")
 	}
-	lines = append(lines, rule, paint(m.clip(m.footer(), w), t.muted))
+	if m.page == menu {
+		lines = append(lines, rule)
+	} else {
+		lines = append(lines, "")
+	}
+	lines = append(lines, paint(m.clip(m.footer(), w), t.muted))
 	for i, s := range lines {
 		if s != "" {
 			lines[i] = strings.Repeat(" ", pad) + m.clip(m.widthText(s), w)
