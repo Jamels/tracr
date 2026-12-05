@@ -270,11 +270,13 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 		switch {
 		case resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 407 || resp.StatusCode == 451:
 			p.Status, p.Category, p.Limitation = Denied, "http_denial", "An origin server or intermediary may have produced this response; the source is unconfirmed."
-		case target.Expected != 0 && resp.StatusCode != target.Expected:
-			p.Status, p.Category, p.Limitation = Inconclusive, "unexpected_response", fmt.Sprintf("Expected HTTP %d; this does not establish the cause or prove a captive portal.", target.Expected)
+		case target.Expected != 0:
+			if resp.StatusCode != target.Expected {
+				p.Status, p.Category, p.Limitation = Inconclusive, "unexpected_response", fmt.Sprintf("Expected HTTP %d; this does not establish the cause or prove a captive portal.", target.Expected)
+			}
 		case resp.StatusCode >= 400:
 			p.Status, p.Category = Fail, "http_error"
-		case resp.StatusCode >= 300 && target.Expected == 0:
+		case resp.StatusCode >= 300:
 			p.Status, p.Category = Inconclusive, "http_redirect"
 		}
 	}
