@@ -118,7 +118,7 @@ func (m *model) footer() string {
 		if m.opts.Demo {
 			return hints(enter, "Inspect", "E", "Export", zero, "Menu")
 		}
-		return hints(enter, "Inspect", "E", "Export", "R", "Rename", "D", "Delete", zero, "Menu")
+		return hints(enter, "Inspect", "E", "Export", "N", "Network name", "R", "Rename", "D", "Delete", zero, "Menu")
 	case busy:
 		return hints(interrupt, "Exit")
 	case failure:
@@ -247,6 +247,9 @@ func (m *model) surveyRows(w, h int, t theme) []string {
 		}
 	} else {
 		long(m.session.SurveySummary)
+		if line := networkLine(m.session); line != "" {
+			long(line)
+		}
 		probes = m.session.Probes
 	}
 	add("")
@@ -299,6 +302,22 @@ func (m *model) surveyRows(w, h int, t theme) []string {
 	return lines
 }
 
+func networkLine(s diagnostics.Session) string {
+	var fields []string
+	if s.FriendlyNetwork != "" {
+		fields = append(fields, s.FriendlyNetwork)
+	}
+	if n := s.Network; n != nil {
+		for _, value := range []struct{ label, text string }{{"Network", n.Name}, {"Interface", n.Interface}, {"Gateway", n.Gateway}} {
+			if value.text == "" {
+				value.text = "unavailable"
+			}
+			fields = append(fields, value.label+": "+value.text)
+		}
+	}
+	return diagnostics.Clean(strings.Join(fields, "  /  "), 512)
+}
+
 func (m *model) body(w, h int, t theme) []string {
 	var lines []string
 	add := func(s string) { lines = append(lines, s) }
@@ -336,6 +355,9 @@ func (m *model) body(w, h int, t theme) []string {
 		}
 		if m.page == rename {
 			label = "Label"
+			if m.namingNetwork {
+				label = "Network"
+			}
 		}
 		if m.page == target && m.mode == modules[profileModule] {
 			label = "Profile"
@@ -348,6 +370,8 @@ func (m *model) body(w, h int, t theme) []string {
 		add("")
 		if m.page == edit {
 			long(m.fieldDescription())
+		} else if m.page == rename && m.namingNetwork {
+			long("Friendly network name, stored locally and omitted from exports. Leave blank to clear.")
 		} else if m.mode == diagnostics.SurveyMode {
 			long("Enter a local survey JSON profile path or leave blank for the default. Review destinations and tests before confirming.")
 		} else if m.mode == modules[profileModule] {
@@ -400,6 +424,9 @@ func (m *model) body(w, h int, t theme) []string {
 		if m.session.Mode == diagnostics.SurveyMode {
 			lines = m.surveyRows(w, h, t)
 			break
+		}
+		if line := networkLine(m.session); m.page == result && line != "" {
+			long(line)
 		}
 		if len(m.session.Targets) > 0 {
 			add(strings.Join(m.session.Targets, "  /  "))
@@ -558,7 +585,11 @@ func (m *model) body(w, h int, t theme) []string {
 			if i == m.row {
 				mark = ">"
 			}
-			label := m.clip(diagnostics.Clean(r.Label, 80), max(8, w-34))
+			title := r.Label
+			if r.FriendlyNetwork != "" {
+				title = r.FriendlyNetwork + " / " + title
+			}
+			label := m.clip(diagnostics.Clean(title, 160), max(8, w-34))
 			padding := strings.Repeat(" ", max(0, w-34-ansi.StringWidth(label)))
 			s := "Complete"
 			if r.Partial {
@@ -567,8 +598,14 @@ func (m *model) body(w, h int, t theme) []string {
 			add(fmt.Sprintf("%s %-9s %s%s %-10s  %s", mark, r.ID[:min(8, len(r.ID))], label, padding, r.Date[:min(10, len(r.Date))], s))
 		}
 	case comparison:
-		add("Baseline     " + reports.RecordingLabel(m.diff.Baseline, m.diff.BaselinePartial))
-		add("Comparison   " + reports.RecordingLabel(m.diff.Comparison, m.diff.ComparisonPartial))
+		localLabel := func(id, network string, partial bool) string {
+			if network != "" {
+				return diagnostics.Clean(network, 80) + " / " + reports.RecordingLabel(id, partial)
+			}
+			return reports.RecordingLabel(id, partial)
+		}
+		long("Baseline     " + localLabel(m.diff.Baseline, m.diff.BaselineNetwork, m.diff.BaselinePartial))
+		long("Comparison   " + localLabel(m.diff.Comparison, m.diff.ComparisonNetwork, m.diff.ComparisonPartial))
 		add("")
 		add(fmt.Sprintf("%d comparable checks; %d changed observations.", m.diff.Count, len(m.diff.Changed)))
 		long("A difference does not establish a policy change.")

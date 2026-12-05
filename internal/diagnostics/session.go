@@ -65,25 +65,27 @@ type Finding struct {
 }
 
 type Session struct {
-	Schema         int           `json:"schema_version"`
-	ID             string        `json:"id"`
-	Label          string        `json:"label"`
-	Mode           string        `json:"mode"`
-	Started        time.Time     `json:"started_at"`
-	Completed      *time.Time    `json:"completed_at,omitempty"`
-	Platform       string        `json:"platform"`
-	Scope          string        `json:"scope"`
-	Targets        []string      `json:"targets"`
-	ComparableKey  string        `json:"comparison_key,omitempty"`
-	Protocols      []string      `json:"protocols"`
-	TimeoutSeconds int           `json:"timeout_seconds"`
-	Routes         []string      `json:"routes"`
-	Probes         []Probe       `json:"probes"`
-	Findings       []Finding     `json:"findings"`
-	Partial        bool          `json:"partial"`
-	Demo           bool          `json:"demo"`
-	SurveySummary  string        `json:"survey_summary,omitempty"`
-	SurveyChecks   []SurveyCheck `json:"survey_checks,omitempty"`
+	Schema          int             `json:"schema_version"`
+	ID              string          `json:"id"`
+	Label           string          `json:"label"`
+	Mode            string          `json:"mode"`
+	Started         time.Time       `json:"started_at"`
+	Completed       *time.Time      `json:"completed_at,omitempty"`
+	Platform        string          `json:"platform"`
+	Scope           string          `json:"scope"`
+	Targets         []string        `json:"targets"`
+	ComparableKey   string          `json:"comparison_key,omitempty"`
+	Protocols       []string        `json:"protocols"`
+	TimeoutSeconds  int             `json:"timeout_seconds"`
+	Routes          []string        `json:"routes"`
+	Probes          []Probe         `json:"probes"`
+	Findings        []Finding       `json:"findings"`
+	Partial         bool            `json:"partial"`
+	Demo            bool            `json:"demo"`
+	SurveySummary   string          `json:"survey_summary,omitempty"`
+	SurveyChecks    []SurveyCheck   `json:"survey_checks,omitempty"`
+	Network         *NetworkContext `json:"network,omitempty"`
+	FriendlyNetwork string          `json:"friendly_network,omitempty"`
 }
 
 type Plan struct {
@@ -140,6 +142,8 @@ func Findings(probes []Probe) []Finding {
 }
 
 func (s Session) Redacted() Session {
+	s.Network = nil
+	s.FriendlyNetwork = ""
 	if s.Demo {
 		return s
 	}

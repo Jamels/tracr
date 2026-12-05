@@ -71,6 +71,12 @@ func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 		fmt.Fprintln(&b, "\n**DEMO — synthetic data; no network measurements.**")
 	}
 	fmt.Fprintf(&b, "\nSession: %s  \nRecorded: %s  \nStatus: %s  \nPlatform: %s\n", MarkdownText(s.Label), s.Started.UTC().Format(time.RFC3339), Badge(s), MarkdownText(s.Platform))
+	if s.FriendlyNetwork != "" {
+		fmt.Fprintf(&b, "Network label: %s\n", MarkdownText(s.FriendlyNetwork))
+	}
+	if n := s.Network; n != nil {
+		fmt.Fprintf(&b, "Network: %s; interface: %s; gateway: %s\n", MarkdownText(n.Name), MarkdownText(n.Interface), MarkdownText(n.Gateway))
+	}
 	fmt.Fprintf(&b, "\n## Scope\n\n%s\n\n", MarkdownText(s.Scope))
 	for i, target := range s.Targets {
 		route := "not observed"

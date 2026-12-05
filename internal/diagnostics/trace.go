@@ -32,6 +32,8 @@ type Event struct {
 }
 
 func (e Engine) Run(ctx context.Context, plan Plan, s Session, emit func(Event), checkpoint func(Session)) Session {
+	network := networkContext(ctx)
+	s.Network = &network
 	if plan.Mode == SurveyMode {
 		return e.runSurvey(ctx, plan, s, emit, checkpoint)
 	}
