@@ -272,9 +272,11 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 
 func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Probe) Probe {
 	ctx := req.Context()
+	// The transport sends HTTP/1.1 CONNECT even when the proxy hop uses TLS.
+	allowHTTP2 := p.Stage != "websocket" && (proxy == nil || proxy.Scheme != "https")
 	tr := &http.Transport{
 		DialContext: e.surveyConnect, TLSClientConfig: &tls.Config{RootCAs: e.roots},
-		DisableKeepAlives: p.Stage != "websocket", ForceAttemptHTTP2: p.Stage != "websocket",
+		DisableKeepAlives: p.Stage != "websocket", ForceAttemptHTTP2: allowHTTP2,
 	}
 	if proxy != nil {
 		tr.Proxy = http.ProxyURL(proxy)

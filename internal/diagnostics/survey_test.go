@@ -93,6 +93,30 @@ func TestSurveyHTTPSNegotiatesHTTP2(t *testing.T) {
 	}
 }
 
+func TestSurveyHTTPSProxyUsesHTTP11ForCONNECT(t *testing.T) {
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 1 || r.Method != http.MethodConnect || r.Host != "fixture.invalid:443" {
+			t.Errorf("unexpected proxy request: %s %s %s", r.Proto, r.Method, r.Host)
+		}
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	h.EnableHTTP2 = true
+	h.StartTLS()
+	defer h.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.Certificate())
+	proxy, err := url.Parse(h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{roots: roots, proxy: func(*http.Request) (*url.URL, error) { return proxy, nil }}
+	plan := surveyFixture(t, "https://fixture.invalid", "https")
+	s := e.Run(t.Context(), plan, NewSession("fixture", plan, nil), func(Event) {}, func(Session) {})
+	if p := s.Probes[0]; p.Outcome != ExplicitDenied || p.ConnectStatus != http.StatusProxyAuthRequired {
+		t.Fatalf("HTTPS proxy did not receive HTTP/1.1 CONNECT: %+v", p)
+	}
+}
+
 func TestSurveyFamilyTriesRemainingAddresses(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer h.Close()
