@@ -188,6 +188,46 @@ func TestProxyOriginTimingUnavailable(t *testing.T) {
 	}
 }
 
+func TestHTTPSProxyDistinguishesOriginCertificate(t *testing.T) {
+	var proxy *httptest.Server
+	proxy = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "origin.test:443" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.Host)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection established\r\n\r\n")
+		if err := rw.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		origin := tls.Server(conn, &tls.Config{Certificates: proxy.TLS.Certificates})
+		_ = origin.Handshake()
+	}))
+	proxy.StartTLS()
+	defer proxy.Close()
+	u, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{roots: x509.NewCertPool(), proxy: func(*http.Request) (*url.URL, error) { return u, nil }}
+	beforeConnect := runTest(t, e, "https://origin.test", 0, context.Background())
+	if p := at(t, beforeConnect, "TLS"); p.Status != Unavailable || len(p.Chain) != 0 {
+		t.Fatalf("proxy-only TLS failure must not be attributed to origin: %+v", p)
+	}
+	e.roots.AddCert(proxy.Certificate())
+	afterConnect := runTest(t, e, "https://origin.test", 0, context.Background())
+	if p := at(t, afterConnect, "TLS"); p.Status != Fail || p.Category != "certificate_hostname" || len(p.Chain) == 0 {
+		t.Fatalf("missing origin certificate validation evidence: %+v", p)
+	}
+}
+
 func TestExpiredCertificateNotRetried(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

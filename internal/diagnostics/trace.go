@@ -146,10 +146,11 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 	var tlsStart, httpStart time.Time
 	var tlsProbe *Probe
 	closed := false
+	originTLS := proxy == nil
 	onTLS := func(cs tls.ConnectionState, err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if closed {
+		if closed || !originTLS {
 			return
 		}
 		p := measured(result("TLS", Pass, "TLS negotiated; system trust and hostname validated", "Go TLS verifier", "Certificate changes alone do not establish interception."), tlsStart, err)
@@ -182,6 +183,14 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 		DialContext:     (&net.Dialer{Timeout: timeout}).DialContext,
 	}
 	defer tr.CloseIdleConnections()
+	tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if !closed && response.StatusCode == http.StatusOK {
+			originTLS = true
+		}
+		return nil
+	}
 	if conn != nil {
 		tr.DialContext = func(context.Context, string, string) (net.Conn, error) { return conn, nil }
 	}
@@ -199,11 +208,11 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 			httpStart = begin("HTTP")
 		},
 	}
-	if tlsApplicable && (proxy == nil || proxy.Scheme == "http") {
+	if tlsApplicable {
 		hooks.TLSHandshakeStart = func() {
 			mu.Lock()
 			defer mu.Unlock()
-			if !closed {
+			if !closed && originTLS {
 				tlsStart = begin("TLS")
 			}
 		}
@@ -235,7 +244,7 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 		add(p)
 	}
 	if httpStart.IsZero() {
-		if proxy == nil {
+		if proxy == nil || tlsProbe != nil {
 			skipStages(index, target, add, "HTTP")
 			return
 		}
