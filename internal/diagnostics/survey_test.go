@@ -154,6 +154,16 @@ func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	}
 }
 
+func TestSurveyHTTP3DistinguishesDNSTimeout(t *testing.T) {
+	e := Engine{lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{IsTimeout: true}
+	}}
+	s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, "https://fixture.invalid", "http3"))
+	if p := s.Probes[0]; p.Outcome != TimedOut || !strings.Contains(p.Observation, "DNS") || strings.Contains(p.Interpretation, "may be blocked") {
+		t.Fatalf("DNS timed out before any QUIC traffic: %+v", p)
+	}
+}
+
 func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 	tcp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Alt-Svc", `h3="other.invalid:9443"; ma=60`)

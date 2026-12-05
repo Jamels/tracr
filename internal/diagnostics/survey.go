@@ -376,20 +376,27 @@ func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Pro
 	if e.surveyH3Port != "" {
 		req.URL.Host = net.JoinHostPort(req.URL.Hostname(), e.surveyH3Port)
 	}
+	ips, err := e.surveyResolve(ctx, req.URL.Hostname())
+	if err != nil {
+		p.Source = "System resolver"
+		p = surveyError(ctx, p, err)
+		if p.Outcome == TimedOut {
+			p.Observation = "DNS lookup timed out"
+			p.Interpretation = "DNS did not complete; UDP 443/QUIC was not tested."
+		}
+		return p
+	}
+	if len(ips) == 0 {
+		p.Source = "System resolver"
+		return surveyResult(p, Unreachable, "No destination address", "DNS returned no address; UDP 443/QUIC was not tested.")
+	}
 	var connected atomic.Bool
 	tr := &http3.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: e.roots},
 		Dial: func(ctx context.Context, addr string, tlsConf *tls.Config, conf *quic.Config) (*quic.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
+			_, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
-			}
-			ips, err := e.surveyResolve(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			if len(ips) == 0 {
-				return nil, &net.DNSError{IsNotFound: true}
 			}
 			conn, err := quic.DialAddr(ctx, net.JoinHostPort(ips[0].String(), port), tlsConf, conf)
 			connected.Store(err == nil)
