@@ -487,10 +487,6 @@ func (m *model) body(w, h int, t theme) []string {
 		pick(0, "1", "Cancel")
 		pick(1, "2", "Delete recording")
 	case settings:
-		destination := m.cfg.Target
-		if destination == "" {
-			destination = "Not set"
-		}
 		privacy := "Redacted"
 		if m.cfg.Raw {
 			privacy = "Raw metadata"
@@ -499,7 +495,7 @@ func (m *model) body(w, h int, t theme) []string {
 		if m.cfg.Retention == 0 {
 			retention = "Off"
 		}
-		values := []string{destination, fmt.Sprintf("%d s", m.cfg.Timeout), privacy, m.cfg.Theme, retention}
+		values := []string{m.liveDestination(), fmt.Sprintf("%d s", m.cfg.Timeout), privacy, m.cfg.Theme, retention}
 		for i, label := range settingNames {
 			pick(i, fmt.Sprint(i+1), fmt.Sprintf("%-22s %s", label, diagnostics.Clean(values[i], 2048)))
 		}

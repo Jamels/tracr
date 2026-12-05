@@ -481,6 +481,15 @@ func (m *model) choose(i int) tea.Cmd {
 	return nil
 }
 
+const defaultDestination = "google.com"
+
+func (m *model) liveDestination() string {
+	if m.cfg.Target == "" {
+		return defaultDestination
+	}
+	return m.cfg.Target
+}
+
 func (m *model) module(i int) tea.Cmd {
 	m.mode = modules[i]
 	m.base = ""
@@ -499,7 +508,7 @@ func (m *model) module(i int) tea.Cmd {
 		if i == 3 {
 			return m.form(target, "", "Path to profile.json")
 		}
-		value := m.cfg.Target
+		value := m.liveDestination()
 		if m.opts.Demo {
 			value = "service.example"
 		}
@@ -774,7 +783,7 @@ func (m *model) start() tea.Cmd {
 }
 
 func (m *model) fieldDescription() string {
-	d := []string{"Default hostname or URL; empty clears it. Stored locally as entered.", "1–30 seconds per stage.", "true or false; true retains sensitive network metadata in SQLite.", "grid, light, mono or auto.", "0–3650 days; 0 disables automatic deletion."}
+	d := []string{"Default hostname or URL; leave blank to use " + defaultDestination + ". Stored locally as entered.", "1–30 seconds per stage.", "true or false; true retains sensitive network metadata in SQLite.", "grid, light, mono or auto.", "0–3650 days; 0 disables automatic deletion."}
 	return d[m.setting]
 }
 
