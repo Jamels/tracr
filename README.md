@@ -16,7 +16,7 @@ go build -o tracr ./cmd/tracr
 
 In the live menu press **2**, enter an authorized hostname or HTTP(S) URL, and review the exact request before confirming. Choose **1** on the result to inspect evidence; use **Left/Right** to switch stages and **Up/Down** to scroll. Results are recorded locally as stages complete. Choose **2** for a redacted Markdown or JSON report in your current directory. Press **0** to return to the main menu, or **Ctrl+C** to exit safely.
 
-TRACR sends one HEAD request per endpoint, with no redirects, cookies or authentication. Credentials, query strings and fragments are not accepted in target URLs. Only test destinations you're authorized to test.
+TRACR sends one HEAD request per endpoint, with no redirects, cookies or authentication. Credentials, query strings and fragments are not accepted in target URLs. Only test destinations you're authorized to test. Repeating an older saved recording asks for the original URL or profile again because complete request paths and profiles are not stored.
 
 ## Modes
 

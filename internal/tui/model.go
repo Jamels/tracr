@@ -68,6 +68,11 @@ type model struct {
 	mode                                           string
 	input                                          textinput.Model
 	plan                                           diagnostics.Plan
+	lastPlan                                       diagnostics.Plan
+	lastPlanID                                     string
+	repeatTimeout                                  time.Duration
+	scopeBack                                      screen
+	fromSaved                                      bool
 	row, scroll, selected, setting, evidenceIndex  int
 	width, height                                  int
 	dark                                           bool
@@ -242,6 +247,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.page = target
 		} else {
 			m.plan = x.plan
+			m.scopeBack = target
 			m.goTo(scope)
 		}
 	case tea.KeyPressMsg:
@@ -436,9 +442,10 @@ func (m *model) choose(i int) tea.Cmd {
 			m.goTo(export)
 		case 2:
 			if len(m.plan.Targets) > 0 {
+				m.scopeBack = result
 				m.goTo(scope)
 			} else {
-				return m.module(1)
+				return m.reenterRecording()
 			}
 		}
 	case settings:
@@ -464,6 +471,7 @@ func (m *model) choose(i int) tea.Cmd {
 func (m *model) module(i int) tea.Cmd {
 	m.mode = modules[i]
 	m.base = ""
+	m.repeatTimeout = 0
 	switch i {
 	case 4:
 		return m.load(compare)
@@ -483,6 +491,18 @@ func (m *model) module(i int) tea.Cmd {
 			value = "service.example"
 		}
 		return m.form(target, value, "example.com or https://example.com/")
+	}
+	return nil
+}
+
+func (m *model) reenterRecording() tea.Cmd {
+	m.repeatTimeout = time.Duration(m.session.TimeoutSeconds) * time.Second
+	if m.mode == modules[3] {
+		m.form(target, "", "Path to original profile.json")
+		m.notice = "Choose the original profile to confirm its scope again."
+	} else {
+		m.form(target, "", "Original hostname or URL")
+		m.notice = "Re-enter the original destination to confirm its scope again."
 	}
 	return nil
 }
@@ -507,7 +527,12 @@ func (m *model) submit() tea.Cmd {
 			m.notice = "Certificate inspection requires an HTTPS target."
 			return nil
 		}
-		m.plan = diagnostics.Plan{Mode: m.mode, Targets: []diagnostics.Target{t}, Timeout: time.Duration(m.cfg.Timeout) * time.Second, Local: m.mode == modules[0]}
+		timeout := m.repeatTimeout
+		if timeout <= 0 {
+			timeout = time.Duration(m.cfg.Timeout) * time.Second
+		}
+		m.plan = diagnostics.Plan{Mode: m.mode, Targets: []diagnostics.Target{t}, Timeout: timeout, Local: m.mode == modules[0]}
+		m.scopeBack = target
 		m.goTo(scope)
 	case rename:
 		id := m.rows[m.selected].ID
@@ -530,7 +555,7 @@ func (m *model) back() tea.Cmd {
 	case failure:
 		m.goTo(m.previous)
 	case scope:
-		m.page = target
+		m.goTo(m.scopeBack)
 	case edit:
 		m.goTo(settings)
 	case rename, del:
@@ -543,7 +568,7 @@ func (m *model) back() tea.Cmd {
 		m.base = ""
 		return m.load(compare)
 	case result:
-		if m.listPage == list && len(m.plan.Targets) == 0 {
+		if m.fromSaved {
 			return m.load(list)
 		}
 		m.goTo(menu)
@@ -600,6 +625,10 @@ func (m *model) get(id string) (diagnostics.Session, error) {
 func (m *model) savedResult() {
 	m.mode = m.session.Mode
 	m.plan = diagnostics.Plan{}
+	if m.session.ID != "" && m.session.ID == m.lastPlanID {
+		m.plan = m.lastPlan
+	}
+	m.fromSaved = true
 	m.goTo(result)
 }
 
@@ -689,6 +718,7 @@ func waitUpdate(ch <-chan update) tea.Cmd {
 }
 
 func (m *model) start() tea.Cmd {
+	m.fromSaved = false
 	plan := m.plan
 	cfg := m.cfg
 	ctx, cancel := context.WithCancel(context.Background())
@@ -708,6 +738,7 @@ func (m *model) start() tea.Cmd {
 		return nil
 	}
 	s := diagnostics.NewSession(storage.ID(), plan, m.store.Secret)
+	m.lastPlanID, m.lastPlan = s.ID, plan
 	m.session = s
 	ch := make(chan update, 128)
 	m.runs = ch
