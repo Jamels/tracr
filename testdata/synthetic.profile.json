@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Local fixture example",
+  "description": "Use only while running a local HTTP test service on the chosen port.",
+  "timeout_seconds": 2,
+  "endpoints": [
+    { "url": "http://localhost:8080/health", "expected_http_status": 200 },
+    { "url": "http://localhost:8080/ready", "expected_http_status": 204 }
+  ]
+}
