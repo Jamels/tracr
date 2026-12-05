@@ -17,6 +17,8 @@ type Difference struct {
 }
 
 type Comparison struct {
+	BaselineNetwork   string       `json:"-"`
+	ComparisonNetwork string       `json:"-"`
 	Schema            int          `json:"schema_version"`
 	Baseline          string       `json:"baseline_id"`
 	Comparison        string       `json:"comparison_id"`
@@ -30,6 +32,7 @@ type Comparison struct {
 
 func Compare(a, b diagnostics.Session) Comparison {
 	c := Comparison{Schema: 1, Baseline: a.ID, Comparison: b.ID, Demo: a.Demo || b.Demo, BaselinePartial: a.Partial, ComparisonPartial: b.Partial, Changed: []Difference{}, Incomparable: []string{}}
+	c.BaselineNetwork, c.ComparisonNetwork = a.FriendlyNetwork, b.FriendlyNetwork
 	if a.Demo != b.Demo || a.Schema != b.Schema || a.Platform != b.Platform || a.Mode != b.Mode ||
 		a.ComparableKey == "" || a.ComparableKey != b.ComparableKey || a.TimeoutSeconds != b.TimeoutSeconds ||
 		!slices.Equal(a.Protocols, b.Protocols) {

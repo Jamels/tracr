@@ -21,7 +21,11 @@ func TestPartialLifecyclePermissionsAndRedaction(t *testing.T) {
 	record.Targets = []string{"private.network"}
 	record.Label = "private label"
 	record.Probes[0].Detail = "192.168.1.2"
+	record.Network = &diagnostics.NetworkContext{Name: "Private Wi-Fi", Interface: "Private interface", Gateway: "192.168.1.1"}
 	if err = s.Save(record, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.NameNetwork(record.ID, "Lab A"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.List()
@@ -40,7 +44,7 @@ func TestPartialLifecyclePermissionsAndRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"private.network", "private label", "192.168.1.2"} {
+	for _, secret := range []string{"private.network", "private label", "192.168.1.2", "Private Wi-Fi", "Private interface", "192.168.1.1"} {
 		if strings.Contains(string(b), secret) {
 			t.Errorf("leaked %q", secret)
 		}
@@ -51,7 +55,7 @@ func TestPartialLifecyclePermissionsAndRedaction(t *testing.T) {
 	}
 	defer s.Close()
 	got, err := s.Get(record.ID)
-	if err != nil || !got.Partial || got.Targets[0] != "Endpoint 01" {
+	if err != nil || !got.Partial || got.Targets[0] != "Endpoint 01" || got.FriendlyNetwork != "Lab A" || got.Network != nil {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if err = s.Rename(record.ID, "Baseline"); err != nil {

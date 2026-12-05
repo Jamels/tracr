@@ -14,6 +14,8 @@ func TestDefaultExportsRejectIdentifierAndMarkup(t *testing.T) {
 	s.Label = "private name"
 	s.Targets = []string{"https://private.internal"}
 	s.ComparableKey = "private-comparison-key"
+	s.Network = &diagnostics.NetworkContext{Name: "private ssid", Gateway: "10.10.0.2"}
+	s.FriendlyNetwork = "private friendly name"
 	s.Probes[0].Detail = "10.10.0.1"
 	s.Probes[2].Chain[0].Subject = "private certificate"
 	for _, format := range []string{"json", "markdown"} {
@@ -21,7 +23,7 @@ func TestDefaultExportsRejectIdentifierAndMarkup(t *testing.T) {
 		if err := Write(&out, s, format, false); err != nil {
 			t.Fatal(err)
 		}
-		for _, secret := range []string{"private", "10.10.0.1", "service.example", "\x1b"} {
+		for _, secret := range []string{"private", "10.10.0.1", "10.10.0.2", "service.example", "\x1b"} {
 			if strings.Contains(out.String(), secret) {
 				t.Errorf("%s leaked %q", format, secret)
 			}

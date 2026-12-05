@@ -86,6 +86,7 @@ type model struct {
 	repeatTimeout                                  time.Duration
 	scopeBack                                      screen
 	fromSaved                                      bool
+	namingNetwork                                  bool
 	repeatSurvey                                   *diagnostics.SurveyCheck
 	row, scroll, selected, setting, evidenceIndex  int
 	width, height                                  int
@@ -382,7 +383,14 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		case "r":
 			if m.page == list && !m.opts.Demo {
 				m.selected = m.row
+				m.namingNetwork = false
 				return m.form(rename, m.rows[m.row].Label, "Session label")
+			}
+		case "n":
+			if m.page == list && !m.opts.Demo {
+				m.selected = m.row
+				m.namingNetwork = true
+				return m.form(rename, m.rows[m.row].FriendlyNetwork, "Friendly network name")
 			}
 		case "d":
 			if m.page == list && !m.opts.Demo {
@@ -619,6 +627,9 @@ func (m *model) submit() tea.Cmd {
 		m.goTo(scope)
 	case rename:
 		id := m.rows[m.selected].ID
+		if m.namingNetwork {
+			return m.operation(list, "", func() error { return m.store.NameNetwork(id, value) })
+		}
 		return m.operation(list, "", func() error { return m.store.Rename(id, value) })
 	case edit:
 		return m.saveSetting(value)
@@ -933,6 +944,10 @@ func (m *model) fieldDescription() string {
 
 func (m *model) title() string {
 	switch m.page {
+	case rename:
+		if m.namingNetwork {
+			return "TRACR / Name network"
+		}
 	case menu:
 		return "TRACR"
 	case target, scope, running, result:

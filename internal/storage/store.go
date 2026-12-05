@@ -111,7 +111,9 @@ func ID() string {
 
 func (s *Store) Save(record diagnostics.Session, raw bool) error {
 	if !raw {
+		friendly := record.FriendlyNetwork
 		record = record.Redacted()
+		record.FriendlyNetwork = friendly
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
@@ -124,11 +126,12 @@ func (s *Store) Save(record diagnostics.Session, raw bool) error {
 
 type Row struct {
 	ID, Label, Date string
+	FriendlyNetwork string `json:"-"`
 	Partial         bool
 }
 
 func (s *Store) List() ([]Row, error) {
-	rows, err := s.db.Query("SELECT id,label,started,partial FROM sessions ORDER BY started DESC LIMIT 1000")
+	rows, err := s.db.Query("SELECT id,label,started,partial,COALESCE(json_extract(CAST(payload AS TEXT),'$.friendly_network'),'') FROM sessions ORDER BY started DESC LIMIT 1000")
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +139,7 @@ func (s *Store) List() ([]Row, error) {
 	out := []Row{}
 	for rows.Next() {
 		var r Row
-		if err = rows.Scan(&r.ID, &r.Label, &r.Date, &r.Partial); err != nil {
+		if err = rows.Scan(&r.ID, &r.Label, &r.Date, &r.Partial, &r.FriendlyNetwork); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -163,6 +166,12 @@ func (s *Store) Rename(id, label string) error {
 		return errors.New("label is required")
 	}
 	_, err := s.db.Exec("UPDATE sessions SET label=? WHERE id=?", label, id)
+	return err
+}
+
+func (s *Store) NameNetwork(id, name string) error {
+	name = strings.TrimSpace(diagnostics.Clean(name, 80))
+	_, err := s.db.Exec("UPDATE sessions SET payload=json_set(CAST(payload AS TEXT),'$.friendly_network',?) WHERE id=?", name, id)
 	return err
 }
 
