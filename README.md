@@ -30,6 +30,8 @@ TRACR sends one HEAD request per endpoint, with no redirects, cookies or authent
 | 6 | Saved reports | Open, rename, export or delete recordings. |
 | 7 | Settings | Set a default destination, timeout, privacy, theme and retention. |
 
+In live mode, Diagnose network, Trace connection and Inspect certificates prefill `google.com` when no default destination is saved in Settings. You can edit it before reviewing the scope; nothing is sent until you confirm. Clear the saved destination to restore the built-in default.
+
 Launch with `--theme grid|light|mono|auto`, `--no-color` or `--ascii` if needed. A terminal of at least 80 × 24 provides the intended layout. Press **?** for contextual help. For direct commands:
 
 ```sh
