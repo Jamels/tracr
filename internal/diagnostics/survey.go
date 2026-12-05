@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -50,17 +51,36 @@ func surveyResult(p Probe, outcome, evidence, interpretation string) Probe {
 }
 
 func surveySummary(s Session) string {
-	if s.Partial {
-		return "Can't determine what is filtering. The survey is incomplete."
-	}
-	all := len(s.Probes) > 0
+	counts := map[string]int{}
+	incomplete := len(s.SurveyChecks) - len(s.Probes)
 	for _, p := range s.Probes {
-		all = all && p.Outcome == Available
+		if p.Status == Canceled {
+			incomplete++
+		} else {
+			counts[p.Outcome]++
+		}
 	}
-	if all {
-		return "No filtering evidence found for the listed tests."
+	var totals []string
+	for _, outcome := range []string{Available, ExplicitDenied, Unreachable, TimedOut, Unsupported, Indeterminate} {
+		if n := counts[outcome]; n != 0 {
+			totals = append(totals, fmt.Sprintf("%d %s", n, outcome))
+		}
 	}
-	return "Can't determine what is filtering. The table shows observed restrictions and gaps, not their underlying cause."
+	if incomplete > 0 {
+		totals = append(totals, fmt.Sprintf("%d not completed", incomplete))
+	}
+	summary := strings.Join(totals, "; ")
+	verdict := "Can't determine what is filtering. The observations do not establish a cause."
+	switch {
+	case s.Partial:
+		verdict = "Can't determine what is filtering. The survey is incomplete."
+	case len(s.Probes) > 0 && counts[Available] == len(s.Probes):
+		verdict = "No filtering evidence found for the listed tests."
+	}
+	if summary != "" {
+		return summary + ". " + verdict
+	}
+	return verdict
 }
 
 func (e Engine) runSurvey(ctx context.Context, plan Plan, s Session, emit func(Event), checkpoint func(Session)) Session {
@@ -130,7 +150,19 @@ func surveyError(ctx context.Context, p Probe, err error) Probe {
 	case errors.As(err, &verify):
 		p.Chain = certificateEvidence(verify.UnverifiedCertificates)
 		p.Trust = "failed"
-		return surveyResult(p, Indeterminate, "TLS certificate validation failed", "Trust or identity could not be established; an untrusted issuer does not prove interception.")
+		evidence := "TLS certificate validation failed"
+		var hostname x509.HostnameError
+		var invalid x509.CertificateInvalidError
+		var unknown x509.UnknownAuthorityError
+		switch {
+		case errors.As(err, &hostname):
+			p.Hostname, evidence = "failed", "Certificate does not match the target hostname"
+		case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+			evidence = "Certificate is outside its validity dates"
+		case errors.As(err, &unknown):
+			evidence = "Certificate chain did not link to a trusted issuer"
+		}
+		return surveyResult(p, Indeterminate, evidence, "A trust or identity failure is not evidence of interception on its own.")
 	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
 		evidence := "Connection refused"
 		if errors.Is(err, syscall.ECONNRESET) {
