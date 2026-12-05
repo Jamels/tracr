@@ -49,3 +49,18 @@ func TestCompactZeroNavigatesWithoutStartingProbe(t *testing.T) {
 		t.Fatalf("0 on the hidden menu sent %T instead of a quit message", msg)
 	}
 }
+
+func TestCompactZeroPreservesFocusedDraft(t *testing.T) {
+	for _, page := range []screen{target, edit, rename} {
+		t.Run(string(page), func(t *testing.T) {
+			m := newModel(nil, storage.Defaults(), Options{Demo: true})
+			m.form(page, "draft", "")
+			m.Update(tea.WindowSizeMsg{Width: 47, Height: 24})
+
+			_, cmd := m.Update(tea.KeyPressMsg{Code: '0', Text: "0"})
+			if m.page != page || m.input.Value() != "draft" || cmd != nil {
+				t.Fatalf("hidden 0 must leave the editor and draft unchanged; screen=%s draft=%q", m.page, m.input.Value())
+			}
+		})
+	}
+}
