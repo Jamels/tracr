@@ -29,6 +29,8 @@ const (
 	TimedOut       = "timed out"
 	Unsupported    = "unsupported"
 	Indeterminate  = "inconclusive"
+
+	proxyTLSVerifier = "Proxy TLS verifier"
 )
 
 func surveyResult(p Probe, outcome, evidence, interpretation string) Probe {
@@ -157,6 +159,9 @@ func surveyError(ctx context.Context, p Probe, err error) Probe {
 		switch {
 		case errors.As(err, &hostname):
 			p.Hostname, evidence = "failed", "Certificate does not match the target hostname"
+			if p.Source == proxyTLSVerifier {
+				evidence = "Certificate does not match the configured proxy hostname"
+			}
 		case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
 			evidence = "Certificate is outside its validity dates"
 		case errors.As(err, &unknown):
@@ -329,12 +334,14 @@ func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Pr
 		DialContext: e.surveyConnect, TLSClientConfig: &tls.Config{RootCAs: e.roots},
 		DisableKeepAlives: p.Stage != "websocket", ForceAttemptHTTP2: allowHTTP2,
 	}
+	var tunnelEstablished atomic.Bool
 	if proxy != nil {
 		tr.Proxy = http.ProxyURL(proxy)
 		tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
-			if resp.StatusCode != 200 {
+			if resp.StatusCode != http.StatusOK {
 				return surveyConnectError(resp.StatusCode)
 			}
+			tunnelEstablished.Store(true)
 			return nil
 		}
 	}
@@ -375,6 +382,9 @@ func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Pr
 			p.Source = "TCP connect"
 		case errors.As(err, &verify):
 			p.Source = "Go TLS verifier"
+			if proxy != nil && proxy.Scheme == "https" && !tunnelEstablished.Load() {
+				p.Source = proxyTLSVerifier
+			}
 		}
 		return surveyError(ctx, p, err)
 	}
