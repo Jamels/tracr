@@ -117,6 +117,40 @@ func TestSurveyExportAndComparison(t *testing.T) {
 	}
 }
 
+func TestSurveyComparisonNormalizesLegacyConnectionFailures(t *testing.T) {
+	for _, tc := range []struct {
+		stage, source, observation string
+		same                       bool
+	}{
+		{"ipv4", "TCP connect", "Connection refused", true},
+		{"ipv6", "TCP connect", "Address 1: Connection reset; Address 2: Connection refused", true},
+		{"http", "HTTP response", "Connection refused", true},
+		{"websocket", "WebSocket Upgrade response", "Connection reset", true},
+		{"http", "HTTP response", "HTTP 403", false},
+		{"https", "Proxy CONNECT response", "Proxy CONNECT returned HTTP 403", false},
+		{"dns", "System resolver", "DNS sinkhole response", false},
+	} {
+		t.Run(tc.stage+"/"+tc.observation, func(t *testing.T) {
+			a := diagnostics.Session{
+				Mode: diagnostics.SurveyMode, ComparableKey: "fixture",
+				SurveyChecks: []diagnostics.SurveyCheck{{Endpoint: 1, Test: tc.stage}},
+				Probes: []diagnostics.Probe{{
+					Endpoint: 1, Stage: tc.stage, Status: diagnostics.Denied, Outcome: diagnostics.ExplicitDenied,
+					Source: tc.source, Observation: tc.observation,
+				}},
+			}
+			b := a
+			b.Probes = append([]diagnostics.Probe(nil), a.Probes...)
+			b.Probes[0].Outcome, b.Probes[0].Status, b.Probes[0].Source = diagnostics.Unreachable, diagnostics.Fail, "TCP connect"
+			for _, diff := range []Comparison{Compare(a, b), Compare(b, a)} {
+				if diff.Count != 1 || (len(diff.Changed) == 0) != tc.same {
+					t.Fatalf("unexpected comparison: %+v", diff)
+				}
+			}
+		})
+	}
+}
+
 func TestComparisonCompatibilityAndScope(t *testing.T) {
 	a, b := diagnostics.Demo(0), diagnostics.Demo(1)
 	diff := Compare(a, b)
