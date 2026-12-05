@@ -1,0 +1,26 @@
+version: 2
+project_name: tracr
+builds:
+  - main: ./cmd/tracr
+    binary: tracr
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - LICENSE
+      - README.md
+      - PRIVACY.md
+checksum:
+  name_template: checksums.txt
+release:
+  disable: true

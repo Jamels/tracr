@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "id": "demo-01",
+  "label": "Connected",
+  "mode": "Trace connection",
+  "started_at": "2026-01-01T12:00:00Z",
+  "completed_at": "2026-01-01T12:00:00Z",
+  "platform": "Demo fixture",
+  "scope": "Synthetic HEAD request; no network traffic.",
+  "targets": [
+    "https://service.example:443"
+  ],
+  "protocols": [
+    "https"
+  ],
+  "timeout_seconds": 5,
+  "routes": [
+    "Direct (demo)"
+  ],
+  "probes": [
+    {
+      "endpoint": 1,
+      "stage": "DNS",
+      "status": "PASS",
+      "duration_ns": 12000000,
+      "observation": "System resolver returned 2 addresses",
+      "source": "Synthetic fixture"
+    },
+    {
+      "endpoint": 1,
+      "stage": "TCP",
+      "status": "PASS",
+      "duration_ns": 18000000,
+      "observation": "Connected to destination",
+      "source": "Synthetic fixture"
+    },
+    {
+      "endpoint": 1,
+      "stage": "TLS",
+      "status": "PASS",
+      "duration_ns": 42000000,
+      "observation": "TLS negotiated; trust and hostname validated",
+      "source": "Synthetic fixture",
+      "tls_version": "TLS 1.3",
+      "alpn": "h2",
+      "trust": "validated",
+      "hostname_validation": "validated",
+      "chain": [
+        {
+          "subject": "CN=service.example",
+          "issuer": "CN=Demo issuing authority",
+          "names": [
+            "service.example"
+          ],
+          "not_before": "2025-11-01T12:00:00Z",
+          "not_after": "2026-03-01T12:00:00Z",
+          "sha256": "Synthetic example (not a real certificate)"
+        }
+      ]
+    },
+    {
+      "endpoint": 1,
+      "stage": "HTTP",
+      "status": "PASS",
+      "duration_ns": 68000000,
+      "observation": "HTTP 200 OK",
+      "source": "Synthetic fixture",
+      "limitation": "HEAD only; redirects are not followed.",
+      "http_status": 200
+    }
+  ],
+  "findings": [
+    {
+      "summary": "HTTP 200 OK",
+      "probe_index": 3,
+      "confidence": "Observed response",
+      "limitation": "Reachability does not establish full application functionality."
+    }
+  ],
+  "partial": false,
+  "demo": true
+}
