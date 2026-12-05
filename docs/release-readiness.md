@@ -10,3 +10,15 @@
 | Goal §§14–15, 24 — accuracy | TCP, TLS, HTTP, QUIC and proxy tests use local fixtures. The engine never retries directly around unsupported routes. | Exercise DNS answers and connection failures under controlled conditions. Keep trust failures separate from any suspicion of interception; record untested platforms and policy paths. |
 | Goal §§11, 19–20 — reports | Markdown, documented JSON, SQLite and survey comparison already exist. | Verify saved records across restart, default privacy, and the evidence supporting changed survey outcomes. |
 | Goal §§28, 30–32 — release preparation | CI covers Linux/macOS tests and vulnerability checks; archive packaging is disabled for publication. | Record native evidence, licenses, secret review, packaging validation and Homebrew prerequisites. Do not publish or push. |
+
+## Verification status
+
+| Surface | Status |
+| --- | --- |
+| Linux amd64 | Native PTY and Konsole runs, live loopback diagnostics, and an isolated namespace filtering lab. |
+| macOS amd64/arm64 | Cross-compiled. The separate macOS session owns native reruns; CI is configured, not run on this local branch. |
+| Linux arm64 | Cross-compiled only. |
+| Managed proxy/PAC and Wi-Fi | No managed or physical Wi-Fi lab. Unsupported managed routes detected on macOS are not retried directly. |
+| Release archives and Homebrew | Configuration validated locally. The tap, signed/notarized binaries, and hosted release are not available. |
+
+See [verification](verification.md) for commands and observed results.
