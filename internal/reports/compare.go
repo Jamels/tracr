@@ -98,6 +98,11 @@ func Compare(a, b diagnostics.Session) Comparison {
 				continue
 			case a.Routes[n-1] != b.Routes[n-1]:
 				c.Incomparable = append(c.Incomparable, k+" — observed routes differ")
+				if p.Stage == "TLS" && p.Trust == "validated" && q.Trust == "validated" &&
+					len(p.Chain) > 0 && len(q.Chain) > 0 && p.Chain[0].Issuer != "" && q.Chain[0].Issuer != "" && p.Chain[0].Issuer != q.Chain[0].Issuer &&
+					directAndProxied(a.Routes[n-1], b.Routes[n-1]) {
+					c.Changed = append(c.Changed, Difference{k + " issuer", "Validated on recorded route", "Validated with a different issuer; possible TLS interception, not proof (rotation or alternate backend also possible)"})
+				}
 				continue
 			case a.Routes[n-1] == "Configured HTTP(S) proxy":
 				c.Incomparable = append(c.Incomparable, k+" — proxy path equivalence not established")
@@ -125,6 +130,12 @@ func Compare(a, b diagnostics.Session) Comparison {
 	}
 	slices.Sort(c.Incomparable)
 	return c
+}
+
+func directAndProxied(a, b string) bool {
+	const direct = "Direct (system routing)"
+	const proxy = "Configured HTTP(S) proxy"
+	return a == direct && b == proxy || a == proxy && b == direct
 }
 
 func RecordingLabel(id string, partial bool) string {

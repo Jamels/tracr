@@ -53,6 +53,23 @@ func TestCompareNegotiatedTLSVersion(t *testing.T) {
 	}
 }
 
+func TestCompareTLSIssuerAcrossRoutes(t *testing.T) {
+	a := diagnostics.NewSession("before", diagnostics.Plan{Mode: "Inspect certificates"}, make([]byte, 32))
+	b := a
+	b.ID = "after"
+	a.Routes = []string{"Direct (system routing)"}
+	b.Routes = []string{"Configured HTTP(S) proxy"}
+	a.Probes = []diagnostics.Probe{{Endpoint: 1, Stage: "TLS", Status: diagnostics.Pass, Trust: "validated", Chain: []diagnostics.Cert{{Issuer: "origin CA"}}}}
+	b.Probes = []diagnostics.Probe{{Endpoint: 1, Stage: "TLS", Status: diagnostics.Pass, Trust: "validated", Chain: []diagnostics.Cert{{Issuer: "local corporate CA"}}}}
+	if c := Compare(a, b); len(c.Changed) != 1 || !strings.Contains(c.Changed[0].Comparison, "possible TLS interception, not proof") || c.Count != 0 {
+		t.Fatalf("wanted qualified evidence across different routes: %+v", c)
+	}
+	b.Probes[0].Trust = "failed"
+	if c := Compare(a, b); len(c.Changed) != 0 {
+		t.Fatalf("trust failure alone is not evidence of interception: %+v", c)
+	}
+}
+
 func TestSurveyExportAndComparison(t *testing.T) {
 	a := diagnostics.DemoSurvey(diagnostics.DemoSurveyPlan())
 	b := diagnostics.DemoSurvey(diagnostics.DemoSurveyPlan())

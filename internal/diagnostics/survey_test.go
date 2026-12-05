@@ -74,6 +74,26 @@ func TestSurveyNetworkOutcomes(t *testing.T) {
 	}
 }
 
+func TestSurveyCountsCompletedAndMissingChecks(t *testing.T) {
+	s := Session{
+		Partial:      true,
+		SurveyChecks: make([]SurveyCheck, 4),
+		Probes:       []Probe{{Outcome: Available}, {Outcome: TimedOut}, {Status: Canceled, Outcome: Indeterminate}},
+	}
+	if got := surveySummary(s); got != "1 available; 1 timed out; 2 not completed. Can't determine what is filtering. The survey is incomplete." {
+		t.Fatal(got)
+	}
+}
+
+func TestSurveyUntrustedCertificateIsInconclusive(t *testing.T) {
+	h := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer h.Close()
+	s := runSurveyFixture(t, t.Context(), Engine{roots: x509.NewCertPool()}, surveyFixture(t, h.URL, "tls_validation"))
+	if p := s.Probes[0]; p.Outcome != Indeterminate || p.Trust != "failed" || len(p.Chain) == 0 || p.Observation != "Certificate chain did not link to a trusted issuer" {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestSurveyHTTPSNegotiatesHTTP2(t *testing.T) {
 	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ProtoMajor != 2 {
