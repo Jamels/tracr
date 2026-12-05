@@ -125,7 +125,7 @@ func (m *model) footer() string {
 
 func (m *model) View() tea.View {
 	t := m.palette()
-	if m.width < 48 || m.height < 16 {
+	if m.tooSmall() {
 		s := "TRACR · Resize terminal to at least 48 × 16"
 		if m.opts.Demo {
 			s = "TRACR / DEMO · Resize terminal"
