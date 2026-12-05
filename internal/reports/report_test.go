@@ -40,6 +40,17 @@ func TestDefaultExportsRejectIdentifierAndMarkup(t *testing.T) {
 	}
 }
 
+func TestCompareNegotiatedTLSVersion(t *testing.T) {
+	a, b := diagnostics.Demo(0), diagnostics.Demo(0)
+	a.Probes[2].TLSVersion = "TLS 1.2"
+	b.Probes[2].TLSVersion = "TLS 1.3"
+	diff := Compare(a, b)
+	if len(diff.Changed) != 1 || !strings.Contains(diff.Changed[0].Baseline, "TLS 1.2") ||
+		!strings.Contains(diff.Changed[0].Comparison, "TLS 1.3") {
+		t.Fatalf("negotiated version change not reported: %+v", diff)
+	}
+}
+
 func TestComparisonCompatibilityAndScope(t *testing.T) {
 	a, b := diagnostics.Demo(0), diagnostics.Demo(1)
 	diff := Compare(a, b)
