@@ -54,6 +54,9 @@ func Compare(a, b diagnostics.Session) Comparison {
 		v := Value(p) + " · " + Elapsed(p)
 		if p.Stage == "TLS" {
 			v += " · " + p.Trust
+			if p.TLSVersion != "" {
+				v += " · " + p.TLSVersion
+			}
 		}
 		return v
 	}
