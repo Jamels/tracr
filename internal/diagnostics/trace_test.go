@@ -57,6 +57,9 @@ func TestHTTPMeasurements(t *testing.T) {
 		case "/redirect":
 			w.Header().Set("Location", "https://never.example/")
 			w.WriteHeader(302)
+		case "/moved":
+			w.Header().Set("Location", "/next")
+			w.WriteHeader(http.StatusMovedPermanently)
 		default:
 			w.WriteHeader(204)
 		}
@@ -67,7 +70,7 @@ func TestHTTPMeasurements(t *testing.T) {
 		expected int
 		want     Status
 		code     int
-	}{{"/", 204, Pass, 204}, {"/", 200, Inconclusive, 204}, {"/denied", 0, Denied, 403}, {"/redirect", 0, Inconclusive, 302}} {
+	}{{"/", 204, Pass, 204}, {"/", 200, Inconclusive, 204}, {"/denied", 403, Denied, 403}, {"/redirect", 0, Inconclusive, 302}, {"/moved", 301, Pass, 301}} {
 		before := requests.Load()
 		s := runTest(t, Engine{}, h.URL+v.path, v.expected, context.Background())
 		got := at(t, s, "HTTP")
