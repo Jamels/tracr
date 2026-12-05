@@ -1,5 +1,9 @@
 # Verification
 
+## Native macOS follow-up
+
+The separate verifier ran the first readiness patch on macOS 26.6.2 arm64. Build and Go tests passed; the verifier exercised all eight menu workflows, resizing, cancellation and redaction. It reproduced four issues addressed in the updated patch: repeat selection after Esc, Survey reporting TCP refusal as explicit denial, matched expected HTTP 500 failing an application run, and zero-value TLS metadata. The updated patch still needs its native macOS rerun. The Ethernet-only VM showed the default-route interface and gateway, with the network name unavailable; actual Wi-Fi lookup remains unverified.
+
 ## v0.1.0 readiness rerun
 
 Native Linux amd64, Go 1.27.4: `go fmt ./...`, `go vet ./...`, `go test ./...`, `go test -race ./...`, and `go build ./cmd/tracr` exited 0. `govulncheck ./...` reported **0 vulnerabilities affecting called symbols, 0 in imported packages, and 12 in required modules that the scan found were not called**.
@@ -24,7 +28,7 @@ The PTY command was `python testdata/verify_pty.py /home/ubuntu/tracr-readiness`
 - `go-licenses check ./cmd/tracr` and `go-licenses report ./cmd/tracr` (v2.0.1) succeeded on Linux amd64: 20 MIT, 14 BSD-3-Clause, and 1 Apache-2.0 library entries. The tool warns it cannot inspect assembly for further dependencies. Review redistribution notices before publication.
 - `gitleaks git --redact=100 --log-opts='--all' .` and `gitleaks dir --redact=100 .` (v8.30.0) found no leaks in reachable local history and the working tree; this is a pattern scan, not a guarantee.
 - `goreleaser check` (v2.12.7) reported `1 configuration file(s) validated`, with a deprecation notice for the requested `brews` format. Release and formula uploads remain disabled. No tap was created.
-- Cross-builds succeeded for Darwin amd64/arm64 and Linux arm64. Native macOS behavior and this branch's CI were not checked here.
+- Cross-builds succeeded for Darwin amd64/arm64 and Linux arm64. The updated patch has not been run through remote CI.
 
 ## Automated and native Linux
 
@@ -65,7 +69,7 @@ Reference: Linux x86-64 VM (4 logical CPUs, Intel Xeon), live TUI, 80×24 PTY, n
 
 ## Remaining limits
 
-- Native macOS and Linux arm64 runtime, managed proxy/PAC configurations and physical network behavior have not been verified.
+- Native macOS runtime of the updated patch, Linux arm64 runtime, managed proxy/PAC configurations and physical network behavior have not been verified.
 - HTTP HEAD is not a browser emulation. There is no generic captive-portal verdict without a known expected response; reports identify unexpected profile responses without attributing their cause.
 - Native system proxy/PAC routing and authenticated proxies are not implemented. Linux desktop-specific proxy configuration is not observed. Authorized loopback and controlled fixture behavior were verified; no external endpoint was probed as part of automated tests.
 - No release, tag, package or external deployment was published.

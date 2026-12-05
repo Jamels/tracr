@@ -63,7 +63,7 @@ Direct diagnostics emit redacted JSON and do not enter the alternate screen. Run
 | Observed network name | `nmcli` or `iwgetid` on the default-route interface | `networksetup` or `ipconfig` where permitted by macOS |
 | Resolver configuration | `/etc/resolv.conf` (may show a local stub) | `scutil --dns` |
 | Proxy behavior | HTTP(S) environment proxy; desktop settings not discovered | HTTP(S) environment proxy; enabled native proxy/PAC detected and marked unsupported |
-| Native runtime verification | Linux x86-64 | CI configured; native terminal and network checks pending |
+| Native runtime verification | Linux x86-64 | macOS arm64 tested on the first readiness patch; updated patch rerun pending |
 
 A timeout doesn't identify filtering; an HTTP 403 doesn't identify the denying party; a certificate change doesn't demonstrate interception. HEAD behavior may differ from what a browser or application does. Comparison requires matching targets, probe configuration and platform. Trace comparisons also check route type; the survey deliberately compares observed outcome changes across routes. TLS trust is never disabled. See the [product goal](docs/goal.md), [implementation decisions](docs/decisions.md), [report schema](docs/report-schema.md) and [privacy policy](PRIVACY.md).
 

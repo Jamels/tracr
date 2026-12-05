@@ -53,6 +53,24 @@ func TestCompareNegotiatedTLSVersion(t *testing.T) {
 	}
 }
 
+func TestReportFailedTLSNegotiation(t *testing.T) {
+	s := diagnostics.Session{Probes: []diagnostics.Probe{{Stage: "TLS", Status: diagnostics.Fail, Trust: "failed", TLSVersion: "0x0000"}}}
+	var out bytes.Buffer
+	if err := Write(&out, s, "markdown", false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "TLS: unavailable; ALPN: not negotiated; trust: failed") {
+		t.Fatalf("missing unavailable TLS negotiation evidence:\n%s", out.String())
+	}
+	out.Reset()
+	if err := Write(&out, s, "json", false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "tls_version") || strings.Contains(out.String(), "alpn") {
+		t.Fatalf("JSON must omit unobserved TLS and ALPN values:\n%s", out.String())
+	}
+}
+
 func TestCompareTLSIssuerAcrossRoutes(t *testing.T) {
 	a := diagnostics.NewSession("before", diagnostics.Plan{Mode: "Inspect certificates"}, make([]byte, 32))
 	b := a

@@ -545,10 +545,12 @@ func (m *model) body(w, h int, t theme) []string {
 		if p.Trust != "" {
 			add("")
 			long("Trust        " + p.Trust)
+		}
+		if p.Hostname != "" {
 			long("Hostname     " + p.Hostname)
 		}
-		if p.TLSVersion != "" {
-			long("Protocol     " + p.TLSVersion + " / ALPN " + p.ALPN)
+		if version, alpn, show := reports.TLSNegotiation(p); show {
+			long("Protocol     " + version + " / ALPN " + alpn)
 		}
 		for i, c := range p.Chain {
 			add("")

@@ -175,6 +175,9 @@ func TestTLSVerification(t *testing.T) {
 	if p := at(t, s, "TLS"); p.Category != "certificate_validation" || len(p.Chain) == 0 {
 		t.Fatal(p)
 	}
+	if p := at(t, s, "TLS"); p.TLSVersion != "" || p.ALPN != "" {
+		t.Fatalf("failed handshake must not record TLS version %q or ALPN %q", p.TLSVersion, p.ALPN)
+	}
 	e.lookup = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}

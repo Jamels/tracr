@@ -161,10 +161,10 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 			return
 		}
 		p := measured(result("TLS", Pass, "TLS negotiated; system trust and hostname validated", "Go TLS verifier", "Certificate changes alone do not establish interception."), tlsStart, err)
-		p.TLSVersion, p.ALPN = tls.VersionName(cs.Version), cs.NegotiatedProtocol
 		certs := cs.PeerCertificates
 		p.Trust, p.Hostname = "not established", "not established"
 		if err == nil {
+			p.TLSVersion, p.ALPN = tls.VersionName(cs.Version), cs.NegotiatedProtocol
 			p.Trust, p.Hostname = "validated", "validated"
 		}
 		var v *tls.CertificateVerificationError
