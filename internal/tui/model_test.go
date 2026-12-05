@@ -127,6 +127,41 @@ func TestRepeatReopenedRecordingUsesInMemoryPlan(t *testing.T) {
 	}
 }
 
+func TestRepeatSavedSingleSurveyCheckFromOriginalProfile(t *testing.T) {
+	store, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	plan, err := diagnostics.DefaultSurvey("https://service.example/health", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := diagnostics.SurveyCheck{Endpoint: 2, Test: "https"}
+	run := selectedSurvey(plan, check)
+	s := diagnostics.NewSession("repeat", run, store.Secret)
+	s.Probes = []diagnostics.Probe{{Endpoint: 1, Stage: check.Test, Outcome: diagnostics.Available}}
+	if err := store.Save(s, false); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(store, storage.Defaults(), Options{})
+	m.session, err = store.Get(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.savedResult()
+	press(m, 'r')
+	if m.page != target {
+		t.Fatalf("reopened redacted recording must ask for the profile, got %s", m.page)
+	}
+	m.profileScope(plan)
+	got := m.pendingSurvey
+	if m.page != scope || len(got.Survey) != 1 || got.Survey[0].Test != check.Test ||
+		len(got.Targets) != 1 || got.Targets[0].URL.String() != run.Targets[0].URL.String() || got.Timeout != 7*time.Second {
+		t.Fatalf("original profile did not recover the saved test: screen %s, notice %q", m.page, m.notice)
+	}
+}
+
 func TestMenuRenderAndResize(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
 	v := m.View()
