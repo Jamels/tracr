@@ -74,6 +74,118 @@ func TestSurveyNetworkOutcomes(t *testing.T) {
 	}
 }
 
+func TestSurveyHTTPSNegotiatesHTTP2(t *testing.T) {
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			w.WriteHeader(http.StatusHTTPVersionNotSupported)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	h.EnableHTTP2 = true
+	h.StartTLS()
+	defer h.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.Certificate())
+	s := runSurveyFixture(t, t.Context(), Engine{roots: roots}, surveyFixture(t, h.URL, "https"))
+	if p := s.Probes[0]; p.Outcome != Available || p.HTTPStatus != http.StatusNoContent {
+		t.Fatalf("HTTPS survey did not negotiate HTTP/2: %+v", p)
+	}
+}
+
+func TestSurveyHTTPSProxyUsesHTTP11ForCONNECT(t *testing.T) {
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 1 || r.Method != http.MethodConnect || r.Host != "fixture.invalid:443" {
+			t.Errorf("unexpected proxy request: %s %s %s", r.Proto, r.Method, r.Host)
+		}
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	h.EnableHTTP2 = true
+	h.StartTLS()
+	defer h.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.Certificate())
+	proxy, err := url.Parse(h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{roots: roots, proxy: func(*http.Request) (*url.URL, error) { return proxy, nil }}
+	plan := surveyFixture(t, "https://fixture.invalid", "https")
+	s := e.Run(t.Context(), plan, NewSession("fixture", plan, nil), func(Event) {}, func(Session) {})
+	if p := s.Probes[0]; p.Outcome != ExplicitDenied || p.ConnectStatus != http.StatusProxyAuthRequired {
+		t.Fatalf("HTTPS proxy did not receive HTTP/1.1 CONNECT: %+v", p)
+	}
+}
+
+func TestSurveyFamilyTriesRemainingAddresses(t *testing.T) {
+	h := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer h.Close()
+	_, port, err := net.SplitHostPort(h.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.1")}, nil
+		},
+		surveyDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr == net.JoinHostPort("127.0.0.2", port) {
+				return nil, syscall.ECONNREFUSED
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}
+	s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, "http://fixture.invalid:"+port, "ipv4"))
+	if p := s.Probes[0]; p.Outcome != Available {
+		t.Fatalf("second IPv4 address was reachable: %+v", p)
+	}
+}
+
+func TestSurveyFamilyAggregatesAddressOutcomes(t *testing.T) {
+	refused, timedOut := error(syscall.ECONNREFUSED), error(context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name     string
+		failures []error
+		want     string
+		evidence []string
+	}{
+		{"refusal then timeout", []error{refused, timedOut}, Indeterminate, []string{"Address 1: Connection refused", "Address 2: Probe timed out"}},
+		{"timeout then refusal", []error{timedOut, refused}, Indeterminate, []string{"Address 1: Probe timed out", "Address 2: Connection refused"}},
+		{"all refusals", []error{refused, refused}, ExplicitDenied, nil},
+		{"all timeouts", []error{timedOut, timedOut}, TimedOut, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			e := Engine{
+				lookup: func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")}, nil
+				},
+				surveyDial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					err := tc.failures[calls]
+					calls++
+					if err == timedOut {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return nil, err
+				},
+			}
+			plan := surveyFixture(t, "https://fixture.invalid", "ipv4")
+			plan.Timeout = 100 * time.Millisecond
+			s := runSurveyFixture(t, t.Context(), e, plan)
+			p := s.Probes[0]
+			if calls != 2 || p.Outcome != tc.want {
+				t.Fatalf("got %q after %d attempts, expected %q after two attempts: %s", p.Outcome, calls, tc.want, p.Observation)
+			}
+			for _, want := range tc.evidence {
+				if !strings.Contains(p.Observation, want) {
+					t.Errorf("missing %q in %q", want, p.Observation)
+				}
+			}
+		})
+	}
+}
+
 func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/socket" || r.Header.Get("Sec-WebSocket-Version") != "13" || !headerToken(r.Header.Values("Connection"), "upgrade") {
@@ -111,6 +223,16 @@ func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	}
 }
 
+func TestSurveyHTTP3DistinguishesDNSTimeout(t *testing.T) {
+	e := Engine{lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{IsTimeout: true}
+	}}
+	s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, "https://fixture.invalid", "http3"))
+	if p := s.Probes[0]; p.Outcome != TimedOut || !strings.Contains(p.Observation, "DNS") || strings.Contains(p.Interpretation, "may be blocked") {
+		t.Fatalf("DNS timed out before any QUIC traffic: %+v", p)
+	}
+}
+
 func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 	tcp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Alt-Svc", `h3="other.invalid:9443"; ma=60`)
@@ -129,6 +251,10 @@ func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 		return packet
 	}
 	server := &http3.Server{TLSConfig: &tls.Config{Certificates: tcp.TLS.Certificates}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stall" {
+			<-r.Context().Done()
+			return
+		}
 		if r.Method != http.MethodHead || r.URL.Path != "/health" || r.ProtoMajor != 3 {
 			t.Errorf("unexpected QUIC request: %s %s %s", r.Proto, r.Method, r.URL.Path)
 		}
@@ -148,6 +274,14 @@ func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 	if len(s.Probes) != 2 || s.Probes[1].Outcome != Available || s.Probes[1].HTTPStatus != 204 || s.Probes[1].AltSvcH3 != "advertised" {
 		t.Fatalf("real HTTP/3: %+v", s.Probes)
 	}
+	t.Run("HEAD stalls after verified handshake", func(t *testing.T) {
+		plan := surveyFixture(t, "https://127.0.0.1/stall", "http3")
+		s := runSurveyFixture(t, t.Context(), e, plan)
+		p := s.Probes[0]
+		if p.Outcome != TimedOut || p.HTTPStatus != 0 || !strings.Contains(p.Observation, "Verified QUIC handshake") {
+			t.Fatalf("expected a HEAD timeout after a verified handshake: %+v", p)
+		}
+	})
 	sink := listen(t)
 	_, e.surveyH3Port, _ = net.SplitHostPort(sink.LocalAddr().String())
 	plan.Timeout = 180 * time.Millisecond

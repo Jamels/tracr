@@ -211,22 +211,61 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 		if v6 {
 			network, family = "tcp6", "IPv6"
 		}
+		addresses := make([]netip.Addr, 0, len(ips))
 		for _, ip := range ips {
 			ip = ip.Unmap()
-			if ip.Is6() != v6 {
-				continue
+			if ip.Is6() == v6 {
+				addresses = append(addresses, ip)
 			}
-			conn, err := e.surveyConnect(ctx, network, net.JoinHostPort(ip.String(), u.Port()))
+		}
+		if len(addresses) == 0 {
+			return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
+		}
+		var failure Probe
+		var evidence []string
+		mixed := false
+		for i, ip := range addresses {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return surveyError(ctx, p, ctx.Err())
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				for j := i; j < len(addresses); j++ {
+					evidence = append(evidence, fmt.Sprintf("Address %d: not attempted before timeout", j+1))
+				}
+				return surveyResult(p, Indeterminate, strings.Join(evidence, "; "), "The probe deadline prevented testing every address.")
+			}
+			attempt := ctx
+			cancel := func() {}
+			if deadline, ok := ctx.Deadline(); ok && i+1 < len(addresses) {
+				attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(addresses)-i))
+			}
+			conn, err := e.surveyConnect(attempt, network, net.JoinHostPort(ip.String(), u.Port()))
+			next := surveyError(attempt, p, err)
+			cancel()
 			if err == nil {
 				conn.Close()
 				return surveyResult(p, Available, family+" TCP connection established", "One address in this family accepted the connection.")
 			}
-			if v6 && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
-				return surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return surveyError(ctx, p, err)
 			}
-			return surveyError(ctx, p, err)
+			if v6 && next.Outcome != TimedOut && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+				next = surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
+			}
+			evidence = append(evidence, fmt.Sprintf("Address %d: %s", i+1, next.Observation))
+			if failure.Outcome == "" {
+				failure = next
+			} else if next.Outcome != failure.Outcome {
+				mixed = true
+			}
 		}
-		return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
+		if mixed {
+			return surveyResult(p, Indeterminate, strings.Join(evidence, "; "), "No "+family+" address accepted the connection; failures differed.")
+		}
+		if len(evidence) > 1 {
+			failure.Observation = strings.Join(evidence, "; ")
+		}
+		return failure
 	case "tls_validation":
 		p.Source = "Go TLS verifier"
 		conn, err := e.surveyConnect(ctx, "tcp", u.Host)
@@ -251,7 +290,12 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 
 func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Probe) Probe {
 	ctx := req.Context()
-	tr := &http.Transport{DialContext: e.surveyConnect, TLSClientConfig: &tls.Config{RootCAs: e.roots}, DisableKeepAlives: p.Stage != "websocket"}
+	// The transport sends HTTP/1.1 CONNECT even when the proxy hop uses TLS.
+	allowHTTP2 := p.Stage != "websocket" && (proxy == nil || proxy.Scheme != "https")
+	tr := &http.Transport{
+		DialContext: e.surveyConnect, TLSClientConfig: &tls.Config{RootCAs: e.roots},
+		DisableKeepAlives: p.Stage != "websocket", ForceAttemptHTTP2: allowHTTP2,
+	}
 	if proxy != nil {
 		tr.Proxy = http.ProxyURL(proxy)
 		tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
@@ -352,20 +396,27 @@ func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Pro
 	if e.surveyH3Port != "" {
 		req.URL.Host = net.JoinHostPort(req.URL.Hostname(), e.surveyH3Port)
 	}
+	ips, err := e.surveyResolve(ctx, req.URL.Hostname())
+	if err != nil {
+		p.Source = "System resolver"
+		p = surveyError(ctx, p, err)
+		if p.Outcome == TimedOut {
+			p.Observation = "DNS lookup timed out"
+			p.Interpretation = "DNS did not complete; UDP 443/QUIC was not tested."
+		}
+		return p
+	}
+	if len(ips) == 0 {
+		p.Source = "System resolver"
+		return surveyResult(p, Unreachable, "No destination address", "DNS returned no address; UDP 443/QUIC was not tested.")
+	}
 	var connected atomic.Bool
 	tr := &http3.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: e.roots},
 		Dial: func(ctx context.Context, addr string, tlsConf *tls.Config, conf *quic.Config) (*quic.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
+			_, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
-			}
-			ips, err := e.surveyResolve(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			if len(ips) == 0 {
-				return nil, &net.DNSError{IsNotFound: true}
 			}
 			conn, err := quic.DialAddr(ctx, net.JoinHostPort(ips[0].String(), port), tlsConf, conf)
 			connected.Store(err == nil)
@@ -383,7 +434,12 @@ func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Pro
 		return surveyError(ctx, p, err)
 	}
 	if connected.Load() {
-		return surveyResult(p, Available, "Verified QUIC handshake; no HTTP/3 response", "UDP 443 carried QUIC; the HEAD request did not complete.")
+		p = surveyError(ctx, p, err)
+		outcome, evidence := Indeterminate, "Verified QUIC handshake; no HTTP/3 response"
+		if p.Outcome == TimedOut {
+			outcome, evidence = TimedOut, "Verified QUIC handshake; HTTP/3 HEAD timed out"
+		}
+		return surveyResult(p, outcome, evidence, "UDP 443 carried QUIC; the HEAD request did not complete.")
 	}
 	p = surveyError(ctx, p, err)
 	if p.Status == Canceled {

@@ -128,6 +128,10 @@ type profileLoaded struct {
 }
 
 func Run(store *storage.Store, cfg storage.Settings, opts Options) error {
+	// quic-go logs socket buffer tuning warnings to stderr, outside the alternate-screen renderer.
+	if err := os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true"); err != nil {
+		return err
+	}
 	m := newModel(store, cfg, opts)
 	defer func() {
 		if m.cancel != nil {
@@ -624,21 +628,43 @@ func (m *model) submit() tea.Cmd {
 
 func (m *model) profileScope(plan diagnostics.Plan) {
 	if m.repeatSurvey != nil {
-		key := diagnostics.NewSession("", plan, m.store.Secret).ComparableKey
-		if key == "" || key != m.session.ComparableKey {
+		recovered, ok := matchSurveyRepeat(plan, *m.repeatSurvey, m.session, m.store.Secret)
+		if !ok {
 			m.goTo(target)
 			m.notice = "Use the original survey profile and destinations to repeat this test."
 			return
 		}
-		plan.Timeout = time.Duration(m.session.TimeoutSeconds) * time.Second
-		plan = selectedSurvey(plan, *m.repeatSurvey)
-		m.scheduleSurveyRepeat(plan, target)
+		recovered.Timeout = time.Duration(m.session.TimeoutSeconds) * time.Second
+		m.scheduleSurveyRepeat(recovered, target)
 		return
 	}
 	m.pendingSurvey = diagnostics.Plan{}
 	m.plan = plan
 	m.scopeBack = target
 	m.goTo(scope)
+}
+
+func matchSurveyRepeat(plan diagnostics.Plan, selected diagnostics.SurveyCheck, session diagnostics.Session, secret []byte) (diagnostics.Plan, bool) {
+	matches := func(p diagnostics.Plan) bool {
+		key := diagnostics.NewSession("", p, secret).ComparableKey
+		return key != "" && key == session.ComparableKey
+	}
+	for _, check := range plan.Survey {
+		if check == selected && matches(plan) {
+			return selectedSurvey(plan, check), true
+		}
+	}
+	if len(session.SurveyChecks) == 1 {
+		for _, check := range plan.Survey {
+			if check.Test == selected.Test {
+				candidate := selectedSurvey(plan, check)
+				if matches(candidate) {
+					return candidate, true
+				}
+			}
+		}
+	}
+	return diagnostics.Plan{}, false
 }
 
 func selectedSurvey(plan diagnostics.Plan, check diagnostics.SurveyCheck) diagnostics.Plan {
