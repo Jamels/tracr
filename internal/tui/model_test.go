@@ -60,6 +60,51 @@ func TestGuidedDemoKeyboard(t *testing.T) {
 	}
 }
 
+func TestRepeatSavedRecordingKeepsMode(t *testing.T) {
+	for _, mode := range []string{"Diagnose network", "Inspect certificates", "Test application"} {
+		t.Run(mode, func(t *testing.T) {
+			m := newModel(nil, storage.Defaults(), Options{})
+			m.session = diagnostics.Session{Mode: mode, TimeoutSeconds: 11, Targets: []string{"Endpoint 01"}}
+			m.savedResult()
+			press(m, '3')
+			if m.page != target || m.mode != mode {
+				t.Fatalf("repeat opened %s in %s; want %s", m.page, m.mode, mode)
+			}
+			if m.input.Value() != "" {
+				t.Fatalf("a redacted target must be entered explicitly: %q", m.input.Value())
+			}
+			if mode != "Test application" {
+				m.input.SetValue("https://service.example/path")
+				m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if m.page != scope || m.plan.Timeout != 11*time.Second || m.plan.Local != (mode == "Diagnose network") {
+					t.Fatalf("wrong repeat plan in %s: %+v", m.page, m.plan)
+				}
+			}
+		})
+	}
+}
+
+func TestRepeatReopenedRecordingUsesInMemoryPlan(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{})
+	endpoint, err := diagnostics.ParseTarget("https://service.example/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint.Expected = 204
+	m.lastPlanID = "original"
+	m.lastPlan = diagnostics.Plan{Mode: "Test application", Targets: []diagnostics.Target{endpoint}, Timeout: 11 * time.Second}
+	m.session = diagnostics.Session{ID: m.lastPlanID, Mode: m.lastPlan.Mode, Targets: []string{"Endpoint 01"}}
+	m.savedResult()
+	press(m, '3')
+	if m.page != scope || len(m.plan.Targets) != 1 || m.plan.Targets[0] != endpoint || m.plan.Timeout != 11*time.Second {
+		t.Fatalf("repeat lost the in-memory plan: %+v", m.plan)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.page != result {
+		t.Fatalf("scope Escape returned to %s", m.page)
+	}
+}
+
 func TestMenuRenderAndResize(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
 	v := m.View()
