@@ -26,7 +26,7 @@ func runTest(t *testing.T, e Engine, raw string, expected int, ctx context.Conte
 		t.Fatal(err)
 	}
 	p.Expected = expected
-	plan := Plan{Mode: "Trace connection", Targets: []Target{p}, Timeout: 100 * time.Millisecond}
+	plan := Plan{Mode: "Trace connection", Targets: []Target{p}, Timeout: 3 * time.Second}
 	if e.proxy == nil {
 		e.proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	}

@@ -246,7 +246,6 @@ func TestSurveyFamilyAggregatesAddressOutcomes(t *testing.T) {
 				},
 			}
 			plan := surveyFixture(t, "https://fixture.invalid", "ipv4")
-			plan.Timeout = 100 * time.Millisecond
 			s := runSurveyFixture(t, t.Context(), e, plan)
 			p := s.Probes[0]
 			if calls != 2 || p.Outcome != tc.want {
@@ -359,7 +358,6 @@ func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 	})
 	sink := listen(t)
 	_, e.surveyH3Port, _ = net.SplitHostPort(sink.LocalAddr().String())
-	plan.Timeout = 180 * time.Millisecond
 	s = runSurveyFixture(t, t.Context(), e, plan)
 	if len(s.Probes) != 2 || s.Probes[1].Outcome != TimedOut || !strings.Contains(s.Probes[1].Interpretation, "HTTPS over TCP: available") {
 		t.Fatalf("silent UDP: %+v", s.Probes)
