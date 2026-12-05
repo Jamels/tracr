@@ -17,6 +17,27 @@ import (
 
 func press(m *model, r rune) { m.Update(tea.KeyPressMsg{Code: r, Text: string(r)}) }
 
+func TestLiveTargetPrefillRequiresScopeConfirmation(t *testing.T) {
+	for _, key := range []rune{'1', '2', '3'} {
+		for _, tc := range []struct{ saved, want string }{
+			{"", "google.com"},
+			{"https://service.example/ready", "https://service.example/ready"},
+		} {
+			cfg := storage.Defaults()
+			cfg.Target = tc.saved
+			m := newModel(nil, cfg, Options{})
+			press(m, key)
+			if m.page != target || m.input.Value() != tc.want {
+				t.Fatalf("mode %c with saved value %q: got %s with %q, want target with %q", key, tc.saved, m.page, m.input.Value(), tc.want)
+			}
+			_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if m.page != scope || len(m.plan.Targets) != 1 || cmd != nil || m.cancel != nil {
+				t.Fatalf("mode %c must stop at scope without starting a probe; got %s", key, m.page)
+			}
+		}
+	}
+}
+
 func TestGuidedDemoKeyboard(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})

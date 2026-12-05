@@ -18,3 +18,11 @@ func TestSettingsOverviewShowsCurrentValues(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsOverviewShowsBuiltInDestination(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{NoColor: true})
+	press(m, '7')
+	if !strings.Contains(m.View().Content, "google.com") {
+		t.Fatal("Settings did not show the built-in destination")
+	}
+}
