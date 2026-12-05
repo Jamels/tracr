@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Authorized network policy survey",
+  "timeout_seconds": 5,
+  "endpoints": [
+    {"url": "https://service.example/health", "tests": ["dns", "https", "tls_validation", "http3", "proxy", "ipv4", "ipv6", "app_endpoint"], "expected_http_status": 200},
+    {"url": "http://service.example/health", "tests": ["http"]},
+    {"url": "wss://service.example/socket", "tests": ["websocket"]}
+  ]
+}

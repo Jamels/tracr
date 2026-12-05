@@ -37,6 +37,28 @@ func Compare(a, b diagnostics.Session) Comparison {
 		return c
 	}
 	key := func(p diagnostics.Probe) string { return fmt.Sprintf("%02d / %s", p.Endpoint, p.Stage) }
+	if a.Mode == diagnostics.SurveyMode {
+		left, right := map[string]diagnostics.Probe{}, map[string]diagnostics.Probe{}
+		for _, p := range a.Probes {
+			left[key(p)] = p
+		}
+		for _, p := range b.Probes {
+			right[key(p)] = p
+		}
+		for _, check := range a.SurveyChecks {
+			k := key(diagnostics.Probe{Endpoint: check.Endpoint, Stage: check.Test})
+			p, q := left[k], right[k]
+			if p.Outcome == "" || q.Outcome == "" || p.Status == diagnostics.Canceled || q.Status == diagnostics.Canceled {
+				c.Incomparable = append(c.Incomparable, k+" — observation missing or not completed")
+				continue
+			}
+			c.Count++
+			if p.Outcome != q.Outcome {
+				c.Changed = append(c.Changed, Difference{k, p.Outcome + " · " + p.Observation, q.Outcome + " · " + q.Observation})
+			}
+		}
+		return c
+	}
 	available := func(p diagnostics.Probe) bool {
 		switch p.Status {
 		case diagnostics.Unavailable, diagnostics.Skipped, diagnostics.Canceled, diagnostics.Pending, diagnostics.Running:

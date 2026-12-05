@@ -19,6 +19,8 @@
 - Direct checks resolve once with the system resolver, then connect in resolver order within a shared stage timeout. This makes DNS and TCP timing independent, but does not replicate browser address racing or HTTP/3.
 - Destination DNS/TCP are unavailable when delegated to a proxy. Native macOS proxy and PAC configurations are detected but not evaluated; checks stop rather than assuming direct routing. Linux honors the process HTTP(S) environment proxy; desktop-specific proxy configuration is not discovered.
 - Retention is enforced at startup. Sessions are checkpointed as partial before dialing and after completed observations; completion is committed only when the engine returns. Default exports omit comparison keys and identifying metadata.
+- Network Policy Survey uses the standard library except for pure-Go [quic-go v0.66.0](https://github.com/quic-go/quic-go/releases/tag/v0.66.0), pinned for a real verified HTTP/3 handshake and HEAD over UDP 443. Alt-Svc from a listed HTTPS test is evidence only; the survey neither follows the advertisement nor assumes absence means a blocked UDP path. Native trust verification, timeouts and cancellation still apply.
+- A survey is an explicit list of destination/test pairs. It never tests ports or alternate routes discovered during the survey. Compare changes in outcomes rather than latencies, and treat missing observations as incomparable. The result does not infer policy intent from DNS anomalies, failed trust or transport errors.
 
 ## Release preparation
 

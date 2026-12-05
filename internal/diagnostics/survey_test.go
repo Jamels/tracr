@@ -1,0 +1,174 @@
+package diagnostics
+
+import (
+	"context"
+	"crypto/sha1"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go/http3"
+)
+
+func surveyFixture(t *testing.T, raw string, tests ...string) Plan {
+	t.Helper()
+	p, err := makeSurvey(surveyProfile{Version: 1, Name: "Fixture", Timeout: 1, Endpoints: []surveyEndpoint{{URL: raw, Tests: tests}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func runSurveyFixture(t *testing.T, ctx context.Context, engine Engine, plan Plan) Session {
+	t.Helper()
+	engine.proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	return engine.Run(ctx, plan, NewSession("fixture", plan, nil), func(Event) {}, func(Session) {})
+}
+
+func TestSurveyNetworkOutcomes(t *testing.T) {
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead {
+			t.Errorf("received %s, want HEAD", r.Method)
+		}
+		if r.URL.Path == "/denied" {
+			w.WriteHeader(403)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer h.Close()
+	for _, tc := range []struct{ path, want string }{{"/ok", Available}, {"/denied", ExplicitDenied}} {
+		s := runSurveyFixture(t, t.Context(), Engine{}, surveyFixture(t, h.URL+tc.path, "http"))
+		if len(s.Probes) != 1 || s.Probes[0].Outcome != tc.want || s.Partial {
+			t.Fatalf("HTTP %s: %+v", tc.path, s)
+		}
+	}
+	for _, tc := range []struct {
+		name, want string
+		err        error
+	}{{"ICMP unreachable", Unreachable, syscall.EHOSTUNREACH}, {"reset", ExplicitDenied, syscall.ECONNRESET}, {"generic", Indeterminate, errors.New("fixture error")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := Engine{surveyDial: func(context.Context, string, string) (net.Conn, error) { return nil, tc.err }}
+			s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, h.URL, "ipv4", "ipv6"))
+			if len(s.Probes) != 2 || s.Probes[0].Outcome != tc.want || s.Probes[1].Outcome != Unsupported {
+				t.Fatalf("outcomes: %+v", s.Probes)
+			}
+		})
+	}
+	e := Engine{lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return nil, &net.DNSError{IsNotFound: true}
+	}}
+	s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, "https://fixture.invalid", "dns"))
+	if len(s.Probes) != 1 || s.Probes[0].Outcome != Indeterminate {
+		t.Fatalf("ordinary DNS not-found must not be called denial: %+v", s.Probes)
+	}
+}
+
+func TestSurveyWebSocketAndIPv6(t *testing.T) {
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/socket" || r.Header.Get("Sec-WebSocket-Version") != "13" || !headerToken(r.Header.Values("Connection"), "upgrade") {
+			t.Errorf("invalid Upgrade request: %s %s %v", r.Method, r.URL, r.Header)
+		}
+		if r.Host == "" || r.Header.Get("Upgrade") != "websocket" {
+			t.Error("missing Host or Upgrade header")
+		}
+		key := r.Header.Get("Sec-WebSocket-Key")
+		digest := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		w.Header().Set("Sec-WebSocket-Accept", base64.StdEncoding.EncodeToString(digest[:]))
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Upgrade", "websocket")
+		w.WriteHeader(101)
+	}))
+	defer h.Close()
+	s := runSurveyFixture(t, t.Context(), Engine{}, surveyFixture(t, "ws"+strings.TrimPrefix(h.URL, "http")+"/socket", "websocket"))
+	if len(s.Probes) != 1 || s.Probes[0].Outcome != Available {
+		t.Fatalf("Upgrade: %+v", s.Probes)
+	}
+	listener, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("loopback IPv6 unavailable: %v", err)
+	}
+	defer listener.Close()
+	e := Engine{surveyDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network != "tcp6" || addr != listener.Addr().String() {
+			t.Errorf("unexpected traffic: %s %s", network, addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	s = runSurveyFixture(t, t.Context(), e, surveyFixture(t, "https://"+listener.Addr().String(), "ipv6"))
+	if len(s.Probes) != 1 || s.Probes[0].Outcome != Available {
+		t.Fatalf("IPv6: %+v", s.Probes)
+	}
+}
+
+func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
+	tcp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Alt-Svc", `h3="other.invalid:9443"; ma=60`)
+		w.WriteHeader(204)
+	}))
+	defer tcp.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(tcp.Certificate())
+	listen := func(t *testing.T) *net.UDPConn {
+		t.Helper()
+		packet, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { packet.Close() })
+		return packet
+	}
+	server := &http3.Server{TLSConfig: &tls.Config{Certificates: tcp.TLS.Certificates}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/health" || r.ProtoMajor != 3 {
+			t.Errorf("unexpected QUIC request: %s %s %s", r.Proto, r.Method, r.URL.Path)
+		}
+		w.WriteHeader(204)
+	})}
+	packet := listen(t)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(packet) }()
+	defer func() { server.Close(); <-done }()
+	plan := surveyFixture(t, "https://127.0.0.1/health", "http3", "https")
+	host := tcp.Listener.Addr().String()
+	e := Engine{roots: roots, surveyDial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, host)
+	}}
+	_, e.surveyH3Port, _ = net.SplitHostPort(packet.LocalAddr().String())
+	s := runSurveyFixture(t, t.Context(), e, plan)
+	if len(s.Probes) != 2 || s.Probes[1].Outcome != Available || s.Probes[1].HTTPStatus != 204 || s.Probes[1].AltSvcH3 != "advertised" {
+		t.Fatalf("real HTTP/3: %+v", s.Probes)
+	}
+	sink := listen(t)
+	_, e.surveyH3Port, _ = net.SplitHostPort(sink.LocalAddr().String())
+	plan.Timeout = 180 * time.Millisecond
+	s = runSurveyFixture(t, t.Context(), e, plan)
+	if len(s.Probes) != 2 || s.Probes[1].Outcome != TimedOut || !strings.Contains(s.Probes[1].Interpretation, "HTTPS over TCP: available") {
+		t.Fatalf("silent UDP: %+v", s.Probes)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	plan = surveyFixture(t, "https://127.0.0.1", "http3")
+	sink = listen(t)
+	_, e.surveyH3Port, _ = net.SplitHostPort(sink.LocalAddr().String())
+	sink.SetReadDeadline(time.Now().Add(time.Second))
+	go func() {
+		buf := make([]byte, 1600)
+		if _, err := sink.Read(buf); err == nil {
+			cancel()
+		}
+	}()
+	s = runSurveyFixture(t, ctx, e, plan)
+	if len(s.Probes) != 1 || s.Probes[0].Status != Canceled || !s.Partial {
+		t.Fatalf("canceled handshake: %+v", s)
+	}
+}

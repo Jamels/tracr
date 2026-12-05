@@ -1,0 +1,405 @@
+package diagnostics
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+)
+
+const (
+	Available      = "available"
+	ExplicitDenied = "explicitly denied"
+	Unreachable    = "unreachable"
+	TimedOut       = "timed out"
+	Unsupported    = "unsupported"
+	Indeterminate  = "inconclusive"
+)
+
+func surveyResult(p Probe, outcome, evidence, interpretation string) Probe {
+	p.Outcome, p.Observation, p.Interpretation = outcome, evidence, interpretation
+	switch outcome {
+	case Available:
+		p.Status = Pass
+	case ExplicitDenied:
+		p.Status = Denied
+	case Unreachable:
+		p.Status = Fail
+	case TimedOut:
+		p.Status = Timeout
+	case Unsupported:
+		p.Status = Unavailable
+	default:
+		p.Status = Inconclusive
+	}
+	return p
+}
+
+func surveySummary(s Session) string {
+	if s.Partial {
+		return "Can't determine what is filtering. The survey is incomplete."
+	}
+	all := len(s.Probes) > 0
+	for _, p := range s.Probes {
+		all = all && p.Outcome == Available
+	}
+	if all {
+		return "No filtering evidence found for the listed tests."
+	}
+	return "Can't determine what is filtering. The table shows observed restrictions and gaps, not their underlying cause."
+}
+
+func (e Engine) runSurvey(ctx context.Context, plan Plan, s Session, emit func(Event), checkpoint func(Session)) Session {
+	https := map[int]Probe{}
+	for _, check := range plan.Survey {
+		if ctx.Err() != nil {
+			break
+		}
+		p := Probe{Endpoint: check.Endpoint, Stage: check.Test, Status: Running}
+		emit(Event{Probe: p})
+		start := time.Now()
+		tctx, cancel := context.WithTimeout(ctx, plan.Timeout)
+		p = e.surveyProbe(tctx, plan.Targets[check.Endpoint-1], p, https[check.Endpoint])
+		cancel()
+		elapsed := time.Since(start)
+		p.Elapsed = &elapsed
+		if check.Test == "https" {
+			https[check.Endpoint] = p
+		}
+		s.Probes = append(s.Probes, p)
+		emit(Event{p, true})
+		checkpoint(s)
+	}
+	s.Partial = ctx.Err() != nil || len(s.Probes) != len(plan.Survey)
+	now := time.Now().UTC()
+	s.Completed = &now
+	s.SurveySummary = surveySummary(s)
+	checkpoint(s)
+	return s
+}
+
+func (e Engine) surveyRoute(req *http.Request) (*url.URL, error) {
+	if e.proxy != nil {
+		return e.proxy(req)
+	}
+	return configuredProxy(req)
+}
+
+func (e Engine) surveyResolve(ctx context.Context, host string) ([]netip.Addr, error) {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip}, nil
+	}
+	if e.lookup != nil {
+		return e.lookup(ctx, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func (e Engine) surveyConnect(ctx context.Context, network, addr string) (net.Conn, error) {
+	if e.surveyDial != nil {
+		return e.surveyDial(ctx, network, addr)
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, addr)
+}
+
+func surveyError(ctx context.Context, p Probe, err error) Probe {
+	var ne net.Error
+	var verify *tls.CertificateVerificationError
+	var dns *net.DNSError
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		p = surveyResult(p, Indeterminate, "Canceled before completion", "No completed observation.")
+		p.Status = Canceled
+		return p
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+		return surveyResult(p, TimedOut, "Probe timed out", "Silence does not establish intentional blocking.")
+	case errors.As(err, &verify):
+		p.Chain = certificateEvidence(verify.UnverifiedCertificates)
+		p.Trust = "failed"
+		return surveyResult(p, Indeterminate, "TLS certificate validation failed", "Trust or identity could not be established; an untrusted issuer does not prove interception.")
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
+		evidence := "Connection refused"
+		if errors.Is(err, syscall.ECONNRESET) {
+			evidence = "Connection reset"
+		}
+		return surveyResult(p, ExplicitDenied, evidence, "Active rejection observed; a closed service and an intermediary can produce the same result.")
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.As(err, &dns) && dns.IsNotFound:
+		return surveyResult(p, Unreachable, "No route or destination address", "The destination could not be reached; the cause is unknown.")
+	default:
+		return surveyResult(p, Indeterminate, "Protocol or connection error", "The error does not establish the cause.")
+	}
+}
+
+func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) Probe {
+	u := *target.URL
+	host := u.Hostname()
+	if p.Stage == "dns" {
+		p.Source = "System resolver"
+		if _, err := netip.ParseAddr(host); err == nil {
+			return surveyResult(p, Unsupported, "Destination is an IP literal", "No name lookup applies.")
+		}
+		ips, err := e.surveyResolve(ctx, host)
+		if err != nil {
+			var dns *net.DNSError
+			if errors.As(err, &dns) && dns.IsNotFound {
+				return surveyResult(p, Indeterminate, "System resolver reported name or address not found", "Filtering and an ordinary missing name cannot be distinguished.")
+			}
+			return surveyError(ctx, p, err)
+		}
+		for _, ip := range ips {
+			if ip.IsUnspecified() || ip.IsPrivate() || ip.IsLoopback() {
+				return surveyResult(p, Indeterminate, "Resolver returned an unspecified or non-public address", "This can be a legitimate private answer or a DNS override.")
+			}
+		}
+		if len(ips) == 0 {
+			return surveyResult(p, Indeterminate, "System resolver returned no addresses", "The cause is unknown.")
+		}
+		return surveyResult(p, Available, fmt.Sprintf("System resolver returned %d addresses", len(ips)), "Name resolution succeeded.")
+	}
+	if u.Scheme == "ws" {
+		u.Scheme = "http"
+	} else if u.Scheme == "wss" {
+		u.Scheme = "https"
+	}
+	method := http.MethodHead
+	if p.Stage == "websocket" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	if err != nil {
+		return surveyError(ctx, p, err)
+	}
+	proxy, routeErr := e.surveyRoute(req)
+	if routeErr != nil || proxy != nil && (proxy.User != nil || proxy.Hostname() == "" || proxy.Scheme != "http" && proxy.Scheme != "https") {
+		return surveyResult(p, Unsupported, "Configured route cannot be used safely", "No direct fallback was attempted.")
+	}
+	if p.Stage == "proxy" {
+		p.Source = "System proxy configuration"
+		if proxy == nil {
+			return surveyResult(p, Available, "No proxy selected by system routing", "No configured proxy selected for this destination.")
+		}
+		return surveyResult(p, Available, "Configured HTTP(S) proxy selected", "Configuration only; this does not test proxy reachability.")
+	}
+	directOnly := p.Stage == "ipv4" || p.Stage == "ipv6" || p.Stage == "http3" || p.Stage == "tls_validation"
+	if directOnly && proxy != nil {
+		return surveyResult(p, Unsupported, "Selected proxy cannot carry this test", "No direct fallback was attempted.")
+	}
+	switch p.Stage {
+	case "ipv4", "ipv6":
+		p.Source = "TCP connect"
+		ips, err := e.surveyResolve(ctx, host)
+		var dns *net.DNSError
+		if err != nil && !(errors.As(err, &dns) && dns.IsNotFound) {
+			return surveyError(ctx, p, err)
+		}
+		v6 := p.Stage == "ipv6"
+		network, family := "tcp4", "IPv4"
+		if v6 {
+			network, family = "tcp6", "IPv6"
+		}
+		for _, ip := range ips {
+			ip = ip.Unmap()
+			if ip.Is6() != v6 {
+				continue
+			}
+			conn, err := e.surveyConnect(ctx, network, net.JoinHostPort(ip.String(), u.Port()))
+			if err == nil {
+				conn.Close()
+				return surveyResult(p, Available, family+" TCP connection established", "One address in this family accepted the connection.")
+			}
+			if v6 && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+				return surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
+			}
+			return surveyError(ctx, p, err)
+		}
+		return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
+	case "tls_validation":
+		p.Source = "Go TLS verifier"
+		conn, err := e.surveyConnect(ctx, "tcp", u.Host)
+		if err != nil {
+			return surveyError(ctx, p, err)
+		}
+		defer conn.Close()
+		client := tls.Client(conn, &tls.Config{ServerName: host, RootCAs: e.roots})
+		if err := client.HandshakeContext(ctx); err != nil {
+			return surveyError(ctx, p, err)
+		}
+		state := client.ConnectionState()
+		p.TLSVersion, p.ALPN = tls.VersionName(state.Version), state.NegotiatedProtocol
+		p.Trust, p.Hostname, p.Chain = "validated", "validated", certificateEvidence(state.PeerCertificates)
+		return surveyResult(p, Available, "Certificate chain and hostname validated", "Trust was established using the configured trust store.")
+	case "http3":
+		return e.surveyHTTP3(ctx, req, p, https)
+	default:
+		return e.surveyHTTP(req, target.Expected, proxy, p)
+	}
+}
+
+func (e Engine) surveyHTTP(req *http.Request, expected int, proxy *url.URL, p Probe) Probe {
+	ctx := req.Context()
+	tr := &http.Transport{DialContext: e.surveyConnect, TLSClientConfig: &tls.Config{RootCAs: e.roots}, DisableKeepAlives: p.Stage != "websocket"}
+	if proxy != nil {
+		tr.Proxy = http.ProxyURL(proxy)
+		tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+			if resp.StatusCode != 200 {
+				return surveyConnectError(resp.StatusCode)
+			}
+			return nil
+		}
+	}
+	defer tr.CloseIdleConnections()
+	var accept string
+	p.Source = "HTTP response"
+	if p.Stage == "websocket" {
+		p.Source = "WebSocket Upgrade response"
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return surveyError(ctx, p, err)
+		}
+		key := base64.StdEncoding.EncodeToString(nonce[:])
+		digest := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		accept = base64.StdEncoding.EncodeToString(digest[:])
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Key", key)
+		req.Header.Set("Sec-WebSocket-Version", "13")
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		var code surveyConnectError
+		if errors.As(err, &code) {
+			p.ConnectStatus, p.Source = int(code), "Proxy CONNECT response"
+			outcome := Indeterminate
+			if code == 403 || code == 407 {
+				outcome = ExplicitDenied
+			}
+			return surveyResult(p, outcome, fmt.Sprintf("Proxy CONNECT returned HTTP %d", code), "The configured proxy did not establish a tunnel; no direct fallback was attempted.")
+		}
+		return surveyError(ctx, p, err)
+	}
+	defer resp.Body.Close()
+	p.HTTPStatus = resp.StatusCode
+	evidence := fmt.Sprintf("HTTP %d", resp.StatusCode)
+	if p.Stage == "https" {
+		p.AltSvcH3 = "not advertised"
+		for _, value := range resp.Header.Values("Alt-Svc") {
+			for _, entry := range strings.Split(value, ",") {
+				if protocol, _, ok := strings.Cut(entry, "="); ok && strings.TrimSpace(protocol) == "h3" {
+					p.AltSvcH3 = "advertised"
+				}
+			}
+		}
+		evidence += "; HTTP/3 " + p.AltSvcH3 + " via Alt-Svc"
+	}
+	if resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 407 || resp.StatusCode == 451 {
+		return surveyResult(p, ExplicitDenied, evidence, "HTTP access denied; the response source can be the application or an intermediary.")
+	}
+	if accept != "" {
+		if resp.StatusCode == 101 && strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") &&
+			headerToken(resp.Header.Values("Connection"), "upgrade") && resp.Header.Get("Sec-WebSocket-Accept") == accept {
+			return surveyResult(p, Available, evidence+"; valid WebSocket Upgrade", "No application frames were sent.")
+		}
+		return surveyResult(p, Indeterminate, evidence+"; no valid WebSocket Upgrade", "The application or an intermediary may not support this Upgrade.")
+	}
+	if p.Stage != "app_endpoint" {
+		expected = 0
+	}
+	if expected != 0 && expected == resp.StatusCode || expected == 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return surveyResult(p, Available, evidence, "The single HEAD request succeeded; this does not test full application functionality.")
+	}
+	if expected != 0 {
+		evidence += fmt.Sprintf("; expected HTTP %d", expected)
+	}
+	return surveyResult(p, Indeterminate, evidence, "Unexpected response; redirects are not followed and the response does not establish the cause.")
+}
+
+type surveyConnectError int
+
+func (e surveyConnectError) Error() string { return fmt.Sprintf("proxy CONNECT returned HTTP %d", e) }
+
+func headerToken(values []string, token string) bool {
+	for _, value := range values {
+		for _, v := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(v), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Probe) Probe {
+	p.Source = "QUIC/HTTP/3"
+	p.AltSvcH3 = https.AltSvcH3
+	if p.AltSvcH3 == "" {
+		p.AltSvcH3 = "not measured"
+	}
+	req = req.Clone(ctx)
+	if e.surveyH3Port != "" {
+		req.URL.Host = net.JoinHostPort(req.URL.Hostname(), e.surveyH3Port)
+	}
+	var connected atomic.Bool
+	tr := &http3.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: e.roots},
+		Dial: func(ctx context.Context, addr string, tlsConf *tls.Config, conf *quic.Config) (*quic.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := e.surveyResolve(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, &net.DNSError{IsNotFound: true}
+			}
+			conn, err := quic.DialAddr(ctx, net.JoinHostPort(ips[0].String(), port), tlsConf, conf)
+			connected.Store(err == nil)
+			return conn, err
+		},
+	}
+	defer tr.Close()
+	resp, err := tr.RoundTrip(req)
+	if err == nil {
+		resp.Body.Close()
+		p.HTTPStatus = resp.StatusCode
+		return surveyResult(p, Available, fmt.Sprintf("Verified QUIC handshake; HTTP %d", resp.StatusCode), "UDP 443 carried an HTTP/3 response; the HTTP status does not establish access policy.")
+	}
+	if ctx.Err() == context.Canceled {
+		return surveyError(ctx, p, err)
+	}
+	if connected.Load() {
+		return surveyResult(p, Available, "Verified QUIC handshake; no HTTP/3 response", "UDP 443 carried QUIC; the HEAD request did not complete.")
+	}
+	p = surveyError(ctx, p, err)
+	if p.Status == Canceled {
+		return p
+	}
+	switch {
+	case p.Outcome == TimedOut:
+		tcp := https.Outcome
+		if tcp == "" {
+			tcp = "not measured"
+		}
+		p.Interpretation = "UDP 443/QUIC may be blocked or dropped; HTTPS over TCP: " + tcp + "."
+	case p.Outcome == ExplicitDenied, p.Outcome == Unreachable:
+		p = surveyResult(p, Unreachable, "UDP 443 connection or reachability error", "QUIC could not reach the destination; the error does not identify a policy.")
+	case p.AltSvcH3 != "advertised" && p.Trust == "":
+		p = surveyResult(p, Indeterminate, "No verified QUIC handshake; no HTTP/3 advertisement observed", "The service may not support HTTP/3; the cause is unknown.")
+	}
+	return p
+}

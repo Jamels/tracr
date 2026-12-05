@@ -11,7 +11,7 @@ import (
 func TestCompactScopeCannotAuthorizeProbe(t *testing.T) {
 	for _, size := range [][2]int{{47, 24}, {80, 15}} {
 		m := newModel(nil, storage.Defaults(), Options{Demo: true})
-		press(m, '2')
+		press(m, '3')
 		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.page != scope {
 			t.Fatalf("setup did not reach scope: %s", m.page)

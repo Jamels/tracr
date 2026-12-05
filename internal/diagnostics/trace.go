@@ -19,9 +19,11 @@ import (
 )
 
 type Engine struct {
-	roots  *x509.CertPool
-	lookup func(context.Context, string) ([]netip.Addr, error)
-	proxy  func(*http.Request) (*url.URL, error)
+	roots        *x509.CertPool
+	lookup       func(context.Context, string) ([]netip.Addr, error)
+	proxy        func(*http.Request) (*url.URL, error)
+	surveyDial   func(context.Context, string, string) (net.Conn, error)
+	surveyH3Port string
 }
 
 type Event struct {
@@ -30,6 +32,9 @@ type Event struct {
 }
 
 func (e Engine) Run(ctx context.Context, plan Plan, s Session, emit func(Event), checkpoint func(Session)) Session {
+	if plan.Mode == SurveyMode {
+		return e.runSurvey(ctx, plan, s, emit, checkpoint)
+	}
 	if plan.Timeout <= 0 {
 		plan.Timeout = 5 * time.Second
 	}

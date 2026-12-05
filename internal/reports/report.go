@@ -43,6 +43,9 @@ func Elapsed(p diagnostics.Probe) string {
 }
 
 func Value(p diagnostics.Probe) string {
+	if p.Outcome != "" {
+		return p.Outcome
+	}
 	if p.HTTPStatus != 0 {
 		return fmt.Sprintf("%s %d", p.Status, p.HTTPStatus)
 	}
@@ -77,6 +80,12 @@ func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 		fmt.Fprintf(&b, "- %s (%s)\n", MarkdownText(target), MarkdownText(route))
 	}
 	fmt.Fprintf(&b, "\nConfigured stage timeout: %d s.\n", s.TimeoutSeconds)
+	if s.Mode == diagnostics.SurveyMode {
+		for _, check := range s.SurveyChecks {
+			fmt.Fprintf(&b, "- Endpoint %02d: %s\n", check.Endpoint, MarkdownText(check.Test))
+		}
+		fmt.Fprintf(&b, "\n%s\n", MarkdownText(s.SurveySummary))
+	}
 	fmt.Fprintln(&b, "\n## Results\n\n| Evidence | Endpoint | Stage | Result | Duration |\n|---:|---:|---|---|---:|")
 	for i, p := range s.Probes {
 		fmt.Fprintf(&b, "| %d | %d | %s | %s | %s |\n", i+1, p.Endpoint, MarkdownText(p.Stage), Value(p), MarkdownText(Elapsed(p)))
@@ -85,7 +94,7 @@ func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 	for _, f := range s.Findings {
 		fmt.Fprintf(&b, "\n- %s (evidence %d). %s.\n", MarkdownText(f.Summary), f.Probe+1, MarkdownText(f.Confidence))
 	}
-	if len(s.Findings) == 0 {
+	if len(s.Findings) == 0 && s.Mode != diagnostics.SurveyMode {
 		fmt.Fprintln(&b, "\nNo interpretation was recorded.")
 	}
 	fmt.Fprintln(&b, "\n## Evidence and measurement limitations")
@@ -93,6 +102,12 @@ func Write(w io.Writer, s diagnostics.Session, format string, raw bool) error {
 		fmt.Fprintf(&b, "\n%d. **%s** — %s. Source: %s.\n", i+1, MarkdownText(p.Stage), MarkdownText(p.Observation), MarkdownText(p.Source))
 		if p.Limitation != "" {
 			fmt.Fprintf(&b, "   %s\n", MarkdownText(p.Limitation))
+		}
+		if p.Interpretation != "" {
+			fmt.Fprintf(&b, "   Interpretation: %s\n", MarkdownText(p.Interpretation))
+		}
+		if p.AltSvcH3 != "" {
+			fmt.Fprintf(&b, "   Alt-Svc h3: %s\n", MarkdownText(p.AltSvcH3))
 		}
 		if p.Detail != "" {
 			fmt.Fprintf(&b, "   %s\n", MarkdownText(p.Detail))

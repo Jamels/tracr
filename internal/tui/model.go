@@ -51,7 +51,19 @@ const (
 	question  = "?"
 )
 
-var modules = []string{"Diagnose network", "Trace connection", "Inspect certificates", "Test application", "Compare recordings", "Saved reports", "Settings", "Exit"}
+const (
+	surveyModule = iota
+	diagnoseModule
+	traceModule
+	certModule
+	profileModule
+	compareModule
+	savedModule
+	settingsModule
+	exitModule
+)
+
+var modules = []string{diagnostics.SurveyMode, "Diagnose network", "Trace connection", "Inspect certificates", "Test application", "Compare recordings", "Saved reports", "Settings", "Exit"}
 var settingNames = []string{"Diagnostic targets", "Probe timeouts", "Privacy", "Appearance", "Storage and retention"}
 
 type Options struct {
@@ -68,11 +80,13 @@ type model struct {
 	mode                                           string
 	input                                          textinput.Model
 	plan                                           diagnostics.Plan
+	pendingSurvey                                  diagnostics.Plan
 	lastPlan                                       diagnostics.Plan
 	lastPlanID                                     string
 	repeatTimeout                                  time.Duration
 	scopeBack                                      screen
 	fromSaved                                      bool
+	repeatSurvey                                   *diagnostics.SurveyCheck
 	row, scroll, selected, setting, evidenceIndex  int
 	width, height                                  int
 	dark                                           bool
@@ -132,6 +146,8 @@ func newModel(store *storage.Store, cfg storage.Settings, opts Options) *model {
 			s := diagnostics.Demo(i)
 			m.demoSessions[s.ID] = s
 		}
+		s := diagnostics.DemoSurvey(diagnostics.DemoSurveyPlan())
+		m.demoSessions[s.ID] = s
 	}
 	return m
 }
@@ -248,9 +264,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = x.err.Error()
 			m.page = target
 		} else {
-			m.plan = x.plan
-			m.scopeBack = target
-			m.goTo(scope)
+			m.profileScope(x.plan)
 		}
 	case tea.KeyPressMsg:
 		cmd = m.key(x)
@@ -375,7 +389,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if (m.page == list || m.page == compare) && len(m.rows) == 0 && s == "1" {
-		return m.module(0)
+		return m.module(surveyModule)
 	}
 	if m.page == comparison && s == "e" {
 		m.exportBack = comparison
@@ -399,6 +413,21 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.scroll = max(0, m.scroll-1)
 		return nil
 	}
+	if m.page == result && m.session.Mode == diagnostics.SurveyMode {
+		switch s {
+		case "e", "2":
+			m.exportBack = result
+			m.goTo(export)
+		case "r", "3":
+			return m.repeatSelectedSurvey()
+		case enter, "1":
+			if m.row < len(m.session.Probes) {
+				m.evidenceIndex = m.row
+				m.goTo(evidence)
+			}
+		}
+		return nil
+	}
 	if m.page == scope && s == enter {
 		return m.start()
 	}
@@ -408,7 +437,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if s == enter && m.choices() > 0 {
 		return m.choose(m.row)
 	}
-	if len(s) == 1 && s[0] >= '1' && s[0] <= '7' {
+	if len(s) == 1 && s[0] >= '1' && s[0] <= '8' {
 		i := int(s[0] - '1')
 		if i < m.choices() {
 			return m.choose(i)
@@ -422,6 +451,9 @@ func (m *model) choices() int {
 	case menu:
 		return len(modules)
 	case result:
+		if m.session.Mode == diagnostics.SurveyMode {
+			return len(m.session.Probes)
+		}
 		return 3
 	case settings:
 		return len(settingNames)
@@ -444,7 +476,7 @@ func (m *model) choose(i int) tea.Cmd {
 		case 0:
 			if len(m.session.Probes) > 0 {
 				m.evidenceIndex = 0
-				if m.mode == modules[2] {
+				if m.mode == modules[certModule] {
 					for j, p := range m.session.Probes {
 						if p.Stage == "TLS" {
 							m.evidenceIndex = j
@@ -498,18 +530,23 @@ func (m *model) module(i int) tea.Cmd {
 	m.mode = modules[i]
 	m.base = ""
 	m.repeatTimeout = 0
+	m.repeatSurvey = nil
+	m.pendingSurvey = diagnostics.Plan{}
 	switch i {
-	case 4:
+	case compareModule:
 		return m.load(compare)
-	case 5:
+	case savedModule:
 		return m.load(list)
-	case 6:
+	case settingsModule:
 		m.goTo(settings)
-	case 7:
+	case exitModule:
 		return tea.Quit
 	default:
 		m.plan = diagnostics.Plan{}
-		if i == 3 {
+		if i == surveyModule {
+			return m.form(target, "", "Blank for default, or path to survey.json")
+		}
+		if i == profileModule {
 			return m.form(target, "", "Path to profile.json")
 		}
 		value := m.liveDestination()
@@ -523,7 +560,7 @@ func (m *model) module(i int) tea.Cmd {
 
 func (m *model) reenterRecording() tea.Cmd {
 	m.repeatTimeout = time.Duration(m.session.TimeoutSeconds) * time.Second
-	if m.mode == modules[3] {
+	if m.mode == modules[profileModule] {
 		m.form(target, "", "Path to original profile.json")
 		m.notice = "Choose the original profile to confirm its scope again."
 	} else {
@@ -537,11 +574,27 @@ func (m *model) submit() tea.Cmd {
 	value := strings.TrimSpace(m.input.Value())
 	switch m.page {
 	case target:
-		if m.mode == modules[3] && !m.opts.Demo {
+		if m.mode == diagnostics.SurveyMode {
+			if m.opts.Demo {
+				m.profileScope(diagnostics.DemoSurveyPlan())
+			} else if value == "" {
+				p, err := diagnostics.DefaultSurvey(m.cfg.Target, m.cfg.Timeout)
+				if err != nil {
+					m.notice = err.Error()
+				} else {
+					m.profileScope(p)
+				}
+			} else {
+				m.goTo(busy)
+				return func() tea.Msg { p, err := diagnostics.LoadSurveyProfile(value); return profileLoaded{p, err} }
+			}
+			return nil
+		}
+		if m.mode == modules[profileModule] && !m.opts.Demo {
 			m.goTo(busy)
 			return func() tea.Msg { p, err := diagnostics.LoadProfile(value); return profileLoaded{p, err} }
 		}
-		if m.mode == modules[3] {
+		if m.mode == modules[profileModule] {
 			value = "service.example"
 		}
 		t, err := diagnostics.ParseTarget(value)
@@ -549,7 +602,7 @@ func (m *model) submit() tea.Cmd {
 			m.notice = err.Error()
 			return nil
 		}
-		if m.mode == modules[2] && t.URL.Scheme != "https" {
+		if m.mode == modules[certModule] && t.URL.Scheme != "https" {
 			m.notice = "Certificate inspection requires an HTTPS target."
 			return nil
 		}
@@ -557,7 +610,7 @@ func (m *model) submit() tea.Cmd {
 		if timeout <= 0 {
 			timeout = time.Duration(m.cfg.Timeout) * time.Second
 		}
-		m.plan = diagnostics.Plan{Mode: m.mode, Targets: []diagnostics.Target{t}, Timeout: timeout, Local: m.mode == modules[0]}
+		m.plan = diagnostics.Plan{Mode: m.mode, Targets: []diagnostics.Target{t}, Timeout: timeout, Local: m.mode == modules[diagnoseModule]}
 		m.scopeBack = target
 		m.goTo(scope)
 	case rename:
@@ -567,6 +620,54 @@ func (m *model) submit() tea.Cmd {
 		return m.saveSetting(value)
 	}
 	return nil
+}
+
+func (m *model) profileScope(plan diagnostics.Plan) {
+	if m.repeatSurvey != nil {
+		key := diagnostics.NewSession("", plan, m.store.Secret).ComparableKey
+		if key == "" || key != m.session.ComparableKey {
+			m.goTo(target)
+			m.notice = "Use the original survey profile and destinations to repeat this test."
+			return
+		}
+		plan.Timeout = time.Duration(m.session.TimeoutSeconds) * time.Second
+		plan = selectedSurvey(plan, *m.repeatSurvey)
+		m.scheduleSurveyRepeat(plan, target)
+		return
+	}
+	m.pendingSurvey = diagnostics.Plan{}
+	m.plan = plan
+	m.scopeBack = target
+	m.goTo(scope)
+}
+
+func selectedSurvey(plan diagnostics.Plan, check diagnostics.SurveyCheck) diagnostics.Plan {
+	plan.Targets = []diagnostics.Target{plan.Targets[check.Endpoint-1]}
+	plan.Survey = []diagnostics.SurveyCheck{{Endpoint: 1, Test: check.Test}}
+	return plan
+}
+
+func (m *model) repeatSelectedSurvey() tea.Cmd {
+	if m.row >= len(m.session.Probes) {
+		return nil
+	}
+	p := m.session.Probes[m.row]
+	check := diagnostics.SurveyCheck{Endpoint: p.Endpoint, Test: p.Stage}
+	if len(m.plan.Targets) >= check.Endpoint && check.Endpoint > 0 {
+		m.scheduleSurveyRepeat(selectedSurvey(m.plan, check), result)
+		return nil
+	}
+	m.repeatSurvey = &check
+	cmd := m.form(target, "", "Blank for default, or original survey.json")
+	m.notice = "Reopen the original profile to confirm the selected test again."
+	return cmd
+}
+
+func (m *model) scheduleSurveyRepeat(plan diagnostics.Plan, back screen) {
+	m.repeatSurvey = nil
+	m.pendingSurvey = plan
+	m.scopeBack = back
+	m.goTo(scope)
 }
 
 func (m *model) back() tea.Cmd {
@@ -581,6 +682,7 @@ func (m *model) back() tea.Cmd {
 	case failure:
 		m.goTo(m.previous)
 	case scope:
+		m.pendingSurvey = diagnostics.Plan{}
 		m.goTo(m.scopeBack)
 	case edit:
 		m.goTo(settings)
@@ -588,6 +690,9 @@ func (m *model) back() tea.Cmd {
 		m.goTo(list)
 	case evidence:
 		m.goTo(result)
+		if m.session.Mode == diagnostics.SurveyMode {
+			m.row = m.evidenceIndex
+		}
 	case export:
 		m.goTo(m.exportBack)
 	case comparison:
@@ -651,8 +756,12 @@ func (m *model) get(id string) (diagnostics.Session, error) {
 func (m *model) savedResult() {
 	m.mode = m.session.Mode
 	m.plan = diagnostics.Plan{}
+	m.pendingSurvey = diagnostics.Plan{}
+	m.repeatSurvey = nil
 	if m.session.ID != "" && m.session.ID == m.lastPlanID {
 		m.plan = m.lastPlan
+	} else if m.session.Demo && m.session.Mode == diagnostics.SurveyMode {
+		m.plan = diagnostics.DemoSurveyPlan()
 	}
 	m.fromSaved = true
 	m.goTo(result)
@@ -745,6 +854,9 @@ func waitUpdate(ch <-chan update) tea.Cmd {
 
 func (m *model) start() tea.Cmd {
 	m.fromSaved = false
+	if m.pendingSurvey.Mode == diagnostics.SurveyMode {
+		m.plan, m.pendingSurvey = m.pendingSurvey, diagnostics.Plan{}
+	}
 	plan := m.plan
 	cfg := m.cfg
 	ctx, cancel := context.WithCancel(context.Background())
@@ -753,8 +865,10 @@ func (m *model) start() tea.Cmd {
 	m.active = diagnostics.Probe{}
 	if m.opts.Demo {
 		s := diagnostics.Demo(0)
-		if m.mode == modules[2] {
+		if m.mode == modules[certModule] {
 			s = diagnostics.Demo(3)
+		} else if m.mode == diagnostics.SurveyMode {
+			s = diagnostics.DemoSurvey(plan)
 		}
 		s.Mode = m.mode
 		m.session = s

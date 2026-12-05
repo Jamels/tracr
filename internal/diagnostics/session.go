@@ -36,21 +36,25 @@ type Cert struct {
 }
 
 type Probe struct {
-	Endpoint    int            `json:"endpoint"`
-	Stage       string         `json:"stage"`
-	Status      Status         `json:"status"`
-	Elapsed     *time.Duration `json:"duration_ns,omitempty"`
-	Category    string         `json:"category,omitempty"`
-	Observation string         `json:"observation"`
-	Source      string         `json:"source"`
-	Limitation  string         `json:"limitation,omitempty"`
-	Detail      string         `json:"detail,omitempty"`
-	HTTPStatus  int            `json:"http_status,omitempty"`
-	TLSVersion  string         `json:"tls_version,omitempty"`
-	ALPN        string         `json:"alpn,omitempty"`
-	Trust       string         `json:"trust,omitempty"`
-	Hostname    string         `json:"hostname_validation,omitempty"`
-	Chain       []Cert         `json:"chain,omitempty"`
+	Endpoint       int            `json:"endpoint"`
+	Stage          string         `json:"stage"`
+	Status         Status         `json:"status"`
+	Elapsed        *time.Duration `json:"duration_ns,omitempty"`
+	Category       string         `json:"category,omitempty"`
+	Observation    string         `json:"observation"`
+	Source         string         `json:"source"`
+	Limitation     string         `json:"limitation,omitempty"`
+	Detail         string         `json:"detail,omitempty"`
+	HTTPStatus     int            `json:"http_status,omitempty"`
+	TLSVersion     string         `json:"tls_version,omitempty"`
+	ALPN           string         `json:"alpn,omitempty"`
+	Trust          string         `json:"trust,omitempty"`
+	Hostname       string         `json:"hostname_validation,omitempty"`
+	Chain          []Cert         `json:"chain,omitempty"`
+	Outcome        string         `json:"survey_outcome,omitempty"`
+	Interpretation string         `json:"interpretation,omitempty"`
+	AltSvcH3       string         `json:"alt_svc_h3,omitempty"`
+	ConnectStatus  int            `json:"connect_status,omitempty"`
 }
 
 type Finding struct {
@@ -61,23 +65,25 @@ type Finding struct {
 }
 
 type Session struct {
-	Schema         int        `json:"schema_version"`
-	ID             string     `json:"id"`
-	Label          string     `json:"label"`
-	Mode           string     `json:"mode"`
-	Started        time.Time  `json:"started_at"`
-	Completed      *time.Time `json:"completed_at,omitempty"`
-	Platform       string     `json:"platform"`
-	Scope          string     `json:"scope"`
-	Targets        []string   `json:"targets"`
-	ComparableKey  string     `json:"comparison_key,omitempty"`
-	Protocols      []string   `json:"protocols"`
-	TimeoutSeconds int        `json:"timeout_seconds"`
-	Routes         []string   `json:"routes"`
-	Probes         []Probe    `json:"probes"`
-	Findings       []Finding  `json:"findings"`
-	Partial        bool       `json:"partial"`
-	Demo           bool       `json:"demo"`
+	Schema         int           `json:"schema_version"`
+	ID             string        `json:"id"`
+	Label          string        `json:"label"`
+	Mode           string        `json:"mode"`
+	Started        time.Time     `json:"started_at"`
+	Completed      *time.Time    `json:"completed_at,omitempty"`
+	Platform       string        `json:"platform"`
+	Scope          string        `json:"scope"`
+	Targets        []string      `json:"targets"`
+	ComparableKey  string        `json:"comparison_key,omitempty"`
+	Protocols      []string      `json:"protocols"`
+	TimeoutSeconds int           `json:"timeout_seconds"`
+	Routes         []string      `json:"routes"`
+	Probes         []Probe       `json:"probes"`
+	Findings       []Finding     `json:"findings"`
+	Partial        bool          `json:"partial"`
+	Demo           bool          `json:"demo"`
+	SurveySummary  string        `json:"survey_summary,omitempty"`
+	SurveyChecks   []SurveyCheck `json:"survey_checks,omitempty"`
 }
 
 type Plan struct {
@@ -87,6 +93,7 @@ type Plan struct {
 	Local       bool
 	Profile     string
 	Description string
+	Survey      []SurveyCheck
 }
 
 func NewSession(id string, plan Plan, secret []byte) Session {
@@ -99,12 +106,20 @@ func NewSession(id string, plan Plan, secret []byte) Session {
 		s.Protocols = append(s.Protocols, target.URL.Scheme)
 		fmt.Fprintf(h, "\x00%s\x00%d", target.URL.String(), target.Expected)
 	}
+	for _, check := range plan.Survey {
+		fmt.Fprintf(h, "\x00survey:%d:%s", check.Endpoint, check.Test)
+	}
 	if len(secret) >= 32 {
 		s.ComparableKey = hex.EncodeToString(h.Sum(nil))
 	}
 	s.Scope = "One HEAD request per endpoint; no redirects or authentication."
 	if plan.Local {
 		s.Scope = "Local network configuration. " + s.Scope
+	}
+	if plan.Mode == SurveyMode {
+		s.Scope = "Only profile-listed destinations and tests; no redirects, authentication, or alternate-route retries."
+		s.SurveyChecks = append([]SurveyCheck(nil), plan.Survey...)
+		s.SurveySummary = surveySummary(s)
 	}
 	return s
 }

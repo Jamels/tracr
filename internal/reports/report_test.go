@@ -51,6 +51,35 @@ func TestCompareNegotiatedTLSVersion(t *testing.T) {
 	}
 }
 
+func TestSurveyExportAndComparison(t *testing.T) {
+	a := diagnostics.DemoSurvey(diagnostics.DemoSurveyPlan())
+	b := diagnostics.DemoSurvey(diagnostics.DemoSurveyPlan())
+	a.Demo, b.Demo = false, false
+	b.Probes[0].Outcome = diagnostics.TimedOut
+	b.Probes[0].Observation = "Probe timed out"
+	b.Probes = b.Probes[:len(b.Probes)-1]
+	b.Partial = true
+	c := Compare(a, b)
+	if len(c.Changed) != 1 || len(c.Incomparable) != 1 || !c.ComparisonPartial ||
+		c.Changed[0].Check != "01 / dns" || !strings.Contains(c.Changed[0].Comparison, diagnostics.TimedOut) {
+		t.Fatalf("unexpected survey comparison: %+v", c)
+	}
+	for _, format := range []string{"markdown", "json"} {
+		var out bytes.Buffer
+		if err := Write(&out, a, format, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"http3", "advertised", "UDP 443/QUIC", "Endpoint 01"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s omits %q", format, want)
+			}
+		}
+		if strings.Contains(out.String(), "service.example") {
+			t.Errorf("%s leaked a destination", format)
+		}
+	}
+}
+
 func TestComparisonCompatibilityAndScope(t *testing.T) {
 	a, b := diagnostics.Demo(0), diagnostics.Demo(1)
 	diff := Compare(a, b)
