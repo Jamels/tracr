@@ -456,8 +456,8 @@ func (m *model) body(w, h int, t theme) []string {
 			add(fmt.Sprintf("%s %-9s %s%s %-10s  %s", mark, r.ID[:min(8, len(r.ID))], label, padding, r.Date[:min(10, len(r.Date))], s))
 		}
 	case comparison:
-		add("Baseline     " + m.diff.Baseline)
-		add("Comparison   " + m.diff.Comparison)
+		add("Baseline     " + reports.RecordingLabel(m.diff.Baseline, m.diff.BaselinePartial))
+		add("Comparison   " + reports.RecordingLabel(m.diff.Comparison, m.diff.ComparisonPartial))
 		add("")
 		add(fmt.Sprintf("%d comparable checks; %d changed observations.", m.diff.Count, len(m.diff.Changed)))
 		long("A difference does not establish a policy change.")

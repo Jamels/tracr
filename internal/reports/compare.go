@@ -17,29 +17,23 @@ type Difference struct {
 }
 
 type Comparison struct {
-	Schema       int          `json:"schema_version"`
-	Baseline     string       `json:"baseline_id"`
-	Comparison   string       `json:"comparison_id"`
-	Demo         bool         `json:"demo"`
-	Changed      []Difference `json:"changed"`
-	Incomparable []string     `json:"incomparable"`
-	Count        int          `json:"comparable_checks"`
+	Schema            int          `json:"schema_version"`
+	Baseline          string       `json:"baseline_id"`
+	Comparison        string       `json:"comparison_id"`
+	Demo              bool         `json:"demo"`
+	BaselinePartial   bool         `json:"baseline_partial"`
+	ComparisonPartial bool         `json:"comparison_partial"`
+	Changed           []Difference `json:"changed"`
+	Incomparable      []string     `json:"incomparable"`
+	Count             int          `json:"comparable_checks"`
 }
 
 func Compare(a, b diagnostics.Session) Comparison {
-	c := Comparison{Schema: 1, Baseline: a.ID, Comparison: b.ID, Demo: a.Demo || b.Demo, Changed: []Difference{}, Incomparable: []string{}}
+	c := Comparison{Schema: 1, Baseline: a.ID, Comparison: b.ID, Demo: a.Demo || b.Demo, BaselinePartial: a.Partial, ComparisonPartial: b.Partial, Changed: []Difference{}, Incomparable: []string{}}
 	if a.Demo != b.Demo || a.Schema != b.Schema || a.Platform != b.Platform || a.Mode != b.Mode ||
 		a.ComparableKey == "" || a.ComparableKey != b.ComparableKey || a.TimeoutSeconds != b.TimeoutSeconds ||
 		!slices.Equal(a.Protocols, b.Protocols) {
 		c.Incomparable = append(c.Incomparable, "Targets, platform, configuration, dataset or probe version differ or are unknown.")
-		return c
-	}
-	if !slices.Equal(a.Routes, b.Routes) {
-		c.Incomparable = append(c.Incomparable, "Observed routes differ; stage outcomes and timing are not directly comparable.")
-		return c
-	}
-	if slices.Contains(a.Routes, "Configured HTTP(S) proxy") {
-		c.Incomparable = append(c.Incomparable, "Proxy identity and routing were not retained; path equivalence is not established.")
 		return c
 	}
 	key := func(p diagnostics.Probe) string { return fmt.Sprintf("%02d / %s", p.Endpoint, p.Stage) }
@@ -72,6 +66,19 @@ func Compare(a, b diagnostics.Session) Comparison {
 			c.Incomparable = append(c.Incomparable, k+" — observation missing or not completed")
 			continue
 		}
+		if n := p.Endpoint; n > 0 {
+			switch {
+			case n > len(a.Routes) || n > len(b.Routes):
+				c.Incomparable = append(c.Incomparable, k+" — route observation missing")
+				continue
+			case a.Routes[n-1] != b.Routes[n-1]:
+				c.Incomparable = append(c.Incomparable, k+" — observed routes differ")
+				continue
+			case a.Routes[n-1] == "Configured HTTP(S) proxy":
+				c.Incomparable = append(c.Incomparable, k+" — proxy path equivalence not established")
+				continue
+			}
+		}
 		c.Count++
 		if l, r := fmtValue(p), fmtValue(q); l != r {
 			c.Changed = append(c.Changed, Difference{k, l, r})
@@ -88,8 +95,18 @@ func Compare(a, b diagnostics.Session) Comparison {
 	for k := range right {
 		c.Incomparable = append(c.Incomparable, k+" — no baseline observation")
 	}
+	for i := max(len(a.Routes), len(b.Routes)); i < len(a.Protocols); i++ {
+		c.Incomparable = append(c.Incomparable, fmt.Sprintf("%02d — no route or observations in either recording", i+1))
+	}
 	slices.Sort(c.Incomparable)
 	return c
+}
+
+func RecordingLabel(id string, partial bool) string {
+	if partial {
+		return id + " (partial)"
+	}
+	return id
 }
 
 func WriteComparison(w io.Writer, c Comparison, format string) error {
@@ -106,7 +123,7 @@ func WriteComparison(w io.Writer, c Comparison, format string) error {
 	if c.Demo {
 		fmt.Fprintln(&b, "\n**DEMO — synthetic data.**")
 	}
-	fmt.Fprintf(&b, "\nBaseline: %s  \nComparison: %s\n\n%d comparable checks; %d changed observations. A difference does not establish a policy change.\n", MarkdownText(c.Baseline), MarkdownText(c.Comparison), c.Count, len(c.Changed))
+	fmt.Fprintf(&b, "\nBaseline: %s  \nComparison: %s\n\n%d comparable checks; %d changed observations. A difference does not establish a policy change.\n", MarkdownText(RecordingLabel(c.Baseline, c.BaselinePartial)), MarkdownText(RecordingLabel(c.Comparison, c.ComparisonPartial)), c.Count, len(c.Changed))
 	fmt.Fprintln(&b, "\n## Changed observations")
 	for _, d := range c.Changed {
 		fmt.Fprintf(&b, "\n- %s: %s → %s\n", MarkdownText(d.Check), MarkdownText(d.Baseline), MarkdownText(d.Comparison))
