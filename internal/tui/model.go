@@ -280,7 +280,6 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 		case zero:
 			if m.isEditing() {
-				m.goTo(menu)
 				return nil
 			}
 		case escape:
