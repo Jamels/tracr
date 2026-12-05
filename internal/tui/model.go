@@ -278,6 +278,10 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			if m.page != running {
 				return tea.Quit
 			}
+		case zero:
+			if m.isEditing() {
+				return nil
+			}
 		case escape:
 		default:
 			return nil
