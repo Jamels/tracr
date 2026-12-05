@@ -254,7 +254,7 @@ func (e Engine) trace(ctx context.Context, req *http.Request, target Target, ind
 			p.Status, p.Category, p.Limitation = Inconclusive, "unexpected_response", fmt.Sprintf("Expected HTTP %d; this does not establish the cause or prove a captive portal.", target.Expected)
 		case resp.StatusCode >= 400:
 			p.Status, p.Category = Fail, "http_error"
-		case resp.StatusCode >= 300:
+		case resp.StatusCode >= 300 && target.Expected == 0:
 			p.Status, p.Category = Inconclusive, "http_redirect"
 		}
 	}
