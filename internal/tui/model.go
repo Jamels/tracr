@@ -85,6 +85,7 @@ type model struct {
 	lastPlanID                                     string
 	repeatTimeout                                  time.Duration
 	scopeBack                                      screen
+	repeatBackRow                                  int
 	fromSaved                                      bool
 	namingNetwork                                  bool
 	repeatSurvey                                   *diagnostics.SurveyCheck
@@ -704,6 +705,7 @@ func (m *model) scheduleSurveyRepeat(plan diagnostics.Plan, back screen) {
 	m.repeatSurvey = nil
 	m.pendingSurvey = plan
 	m.scopeBack = back
+	m.repeatBackRow = m.row
 	m.goTo(scope)
 }
 
@@ -719,8 +721,12 @@ func (m *model) back() tea.Cmd {
 	case failure:
 		m.goTo(m.previous)
 	case scope:
+		repeat := m.pendingSurvey.Mode == diagnostics.SurveyMode
 		m.pendingSurvey = diagnostics.Plan{}
 		m.goTo(m.scopeBack)
+		if repeat && m.page == result {
+			m.row = m.repeatBackRow
+		}
 	case edit:
 		m.goTo(settings)
 	case rename, del:

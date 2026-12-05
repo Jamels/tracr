@@ -240,6 +240,14 @@ func TestSurveyDemoScopeTableDetailAndRepeat(t *testing.T) {
 	if m.page != scope || len(m.pendingSurvey.Survey) != 1 || m.pendingSurvey.Survey[0].Test != "https" {
 		t.Fatal("repeat did not require confirmation for only the selected row")
 	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.page != result || m.row != 1 {
+		t.Fatalf("canceling repeat returned to %s at row %d; want Result at row 1", m.page, m.row)
+	}
+	press(m, '3')
+	if m.page != scope || len(m.pendingSurvey.Survey) != 1 || m.pendingSurvey.Survey[0].Test != "https" {
+		t.Fatal("numbered repeat after cancel must still target HTTPS")
+	}
 }
 
 func TestSurveyProgressUsesProfileTestCount(t *testing.T) {
