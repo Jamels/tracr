@@ -93,6 +93,30 @@ func TestSurveyHTTPSNegotiatesHTTP2(t *testing.T) {
 	}
 }
 
+func TestSurveyFamilyTriesRemainingAddresses(t *testing.T) {
+	h := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer h.Close()
+	_, port, err := net.SplitHostPort(h.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.1")}, nil
+		},
+		surveyDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr == net.JoinHostPort("127.0.0.2", port) {
+				return nil, syscall.ECONNREFUSED
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}
+	s := runSurveyFixture(t, t.Context(), e, surveyFixture(t, "http://fixture.invalid:"+port, "ipv4"))
+	if p := s.Probes[0]; p.Outcome != Available {
+		t.Fatalf("second IPv4 address was reachable: %+v", p)
+	}
+}
+
 func TestSurveyWebSocketAndIPv6(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/socket" || r.Header.Get("Sec-WebSocket-Version") != "13" || !headerToken(r.Header.Values("Connection"), "upgrade") {

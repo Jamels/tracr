@@ -211,22 +211,43 @@ func (e Engine) surveyProbe(ctx context.Context, target Target, p, https Probe) 
 		if v6 {
 			network, family = "tcp6", "IPv6"
 		}
+		addresses := make([]netip.Addr, 0, len(ips))
 		for _, ip := range ips {
 			ip = ip.Unmap()
-			if ip.Is6() != v6 {
-				continue
+			if ip.Is6() == v6 {
+				addresses = append(addresses, ip)
 			}
-			conn, err := e.surveyConnect(ctx, network, net.JoinHostPort(ip.String(), u.Port()))
+		}
+		if len(addresses) == 0 {
+			return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
+		}
+		var failure Probe
+		for i, ip := range addresses {
+			attempt := ctx
+			cancel := func() {}
+			if deadline, ok := ctx.Deadline(); ok && i+1 < len(addresses) {
+				attempt, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(addresses)-i))
+			}
+			conn, err := e.surveyConnect(attempt, network, net.JoinHostPort(ip.String(), u.Port()))
+			cancel()
 			if err == nil {
 				conn.Close()
 				return surveyResult(p, Available, family+" TCP connection established", "One address in this family accepted the connection.")
 			}
-			if v6 && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
-				return surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
+			if ctx.Err() != nil {
+				return surveyError(ctx, p, err)
 			}
-			return surveyError(ctx, p, err)
+			next := surveyError(ctx, p, err)
+			if v6 && (errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+				next = surveyResult(p, Unsupported, "No usable IPv6 route", "The probe cannot assess remote IPv6 access.")
+			}
+			if failure.Outcome == "" || failure.Outcome == Unsupported {
+				failure = next
+			} else if next.Outcome != Unsupported && next.Outcome != failure.Outcome {
+				failure = surveyResult(p, Indeterminate, "Different connection failures across "+family+" addresses", "No tested address accepted the connection; there was no consistent failure.")
+			}
 		}
-		return surveyResult(p, Unsupported, "No "+family+" address for destination", "This address family could not be tested.")
+		return failure
 	case "tls_validation":
 		p.Source = "Go TLS verifier"
 		conn, err := e.surveyConnect(ctx, "tcp", u.Host)
