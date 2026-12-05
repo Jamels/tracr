@@ -120,7 +120,7 @@ func Run(store *storage.Store, cfg storage.Settings, opts Options) error {
 			m.cancel()
 		}
 	}()
-	_, err := tea.NewProgram(m).Run()
+	_, err := tea.NewProgram(m, tea.WithOutput(terminalOutput(os.Stdout))).Run()
 	return err
 }
 
