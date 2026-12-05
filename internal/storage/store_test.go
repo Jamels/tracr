@@ -74,6 +74,34 @@ func TestPartialLifecyclePermissionsAndRedaction(t *testing.T) {
 	}
 }
 
+func TestCheckpointPreservesStoredNetworkName(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	record := diagnostics.Session{ID: ID(), Mode: diagnostics.SurveyMode, Partial: true}
+	if err := s.Save(record, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Lab A", ""} {
+		if err := s.NameNetwork(record.ID, name); err != nil {
+			t.Fatal(err)
+		}
+		if name == "" {
+			record.FriendlyNetwork = "Lab A"
+			record.Partial = false
+		}
+		if err := s.Save(record, false); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(record.ID)
+		if err != nil || got.FriendlyNetwork != name || got.Partial != record.Partial {
+			t.Fatalf("checkpoint name = %q, partial = %v, err = %v; want %q, partial = %v", got.FriendlyNetwork, got.Partial, err, name, record.Partial)
+		}
+	}
+}
+
 func TestWriteNewDoesNotOverwrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "export.md")
 	for i := 0; i < 2; i++ {

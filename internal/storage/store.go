@@ -119,7 +119,11 @@ func (s *Store) Save(record diagnostics.Session, raw bool) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO sessions VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET partial=excluded.partial,payload=excluded.payload`,
+	_, err = s.db.Exec(`INSERT INTO sessions VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		partial=excluded.partial,
+		payload=CASE WHEN json_type(CAST(sessions.payload AS TEXT),'$.friendly_network')='text'
+			THEN json_set(CAST(excluded.payload AS TEXT),'$.friendly_network',json_extract(CAST(sessions.payload AS TEXT),'$.friendly_network'))
+			ELSE excluded.payload END`,
 		record.ID, record.Started.UTC().Format(time.RFC3339Nano), record.Label, record.Partial, payload)
 	return err
 }
