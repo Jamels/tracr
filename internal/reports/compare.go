@@ -56,8 +56,9 @@ func Compare(a, b diagnostics.Session) Comparison {
 				continue
 			}
 			c.Count++
-			if p.Outcome != q.Outcome {
-				c.Changed = append(c.Changed, Difference{k, p.Outcome + " · " + p.Observation, q.Outcome + " · " + q.Observation})
+			l, r := comparisonSurveyOutcome(p), comparisonSurveyOutcome(q)
+			if l != r {
+				c.Changed = append(c.Changed, Difference{k, l + " · " + p.Observation, r + " · " + q.Observation})
 			}
 		}
 		return c
@@ -130,6 +131,31 @@ func Compare(a, b diagnostics.Session) Comparison {
 	}
 	slices.Sort(c.Incomparable)
 	return c
+}
+
+func comparisonSurveyOutcome(p diagnostics.Probe) string {
+	if p.Outcome != diagnostics.ExplicitDenied {
+		return p.Outcome
+	}
+	refusedOrReset := func(evidence string) bool {
+		return evidence == "Connection refused" || evidence == "Connection reset"
+	}
+	switch p.Source {
+	case "TCP connect", "HTTP response", "WebSocket Upgrade response", "Go TLS verifier":
+		if refusedOrReset(p.Observation) {
+			return diagnostics.Unreachable
+		}
+	}
+	if p.Source == "TCP connect" && (p.Stage == "ipv4" || p.Stage == "ipv6") {
+		for i, evidence := range strings.Split(p.Observation, "; ") {
+			reason, ok := strings.CutPrefix(evidence, fmt.Sprintf("Address %d: ", i+1))
+			if !ok || !refusedOrReset(reason) {
+				return p.Outcome
+			}
+		}
+		return diagnostics.Unreachable
+	}
+	return p.Outcome
 }
 
 func directAndProxied(a, b string) bool {
