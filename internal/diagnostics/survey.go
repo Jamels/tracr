@@ -383,7 +383,12 @@ func (e Engine) surveyHTTP3(ctx context.Context, req *http.Request, p, https Pro
 		return surveyError(ctx, p, err)
 	}
 	if connected.Load() {
-		return surveyResult(p, Available, "Verified QUIC handshake; no HTTP/3 response", "UDP 443 carried QUIC; the HEAD request did not complete.")
+		p = surveyError(ctx, p, err)
+		outcome, evidence := Indeterminate, "Verified QUIC handshake; no HTTP/3 response"
+		if p.Outcome == TimedOut {
+			outcome, evidence = TimedOut, "Verified QUIC handshake; HTTP/3 HEAD timed out"
+		}
+		return surveyResult(p, outcome, evidence, "UDP 443 carried QUIC; the HEAD request did not complete.")
 	}
 	p = surveyError(ctx, p, err)
 	if p.Status == Canceled {

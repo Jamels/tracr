@@ -129,6 +129,10 @@ func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 		return packet
 	}
 	server := &http3.Server{TLSConfig: &tls.Config{Certificates: tcp.TLS.Certificates}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stall" {
+			<-r.Context().Done()
+			return
+		}
 		if r.Method != http.MethodHead || r.URL.Path != "/health" || r.ProtoMajor != 3 {
 			t.Errorf("unexpected QUIC request: %s %s %s", r.Proto, r.Method, r.URL.Path)
 		}
@@ -148,6 +152,14 @@ func TestSurveyHTTP3SuccessTimeoutAndCancellation(t *testing.T) {
 	if len(s.Probes) != 2 || s.Probes[1].Outcome != Available || s.Probes[1].HTTPStatus != 204 || s.Probes[1].AltSvcH3 != "advertised" {
 		t.Fatalf("real HTTP/3: %+v", s.Probes)
 	}
+	t.Run("HEAD stalls after verified handshake", func(t *testing.T) {
+		plan := surveyFixture(t, "https://127.0.0.1/stall", "http3")
+		s := runSurveyFixture(t, t.Context(), e, plan)
+		p := s.Probes[0]
+		if p.Outcome != TimedOut || p.HTTPStatus != 0 || !strings.Contains(p.Observation, "Verified QUIC handshake") {
+			t.Fatalf("expected a HEAD timeout after a verified handshake: %+v", p)
+		}
+	})
 	sink := listen(t)
 	_, e.surveyH3Port, _ = net.SplitHostPort(sink.LocalAddr().String())
 	plan.Timeout = 180 * time.Millisecond
