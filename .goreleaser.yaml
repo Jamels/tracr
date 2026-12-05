@@ -22,5 +22,16 @@ archives:
       - PRIVACY.md
 checksum:
   name_template: checksums.txt
+brews:
+  - name: tracr
+    repository:
+      owner: Jamels
+      name: homebrew-tap
+    homepage: https://github.com/Jamels/tracr
+    description: Guided network diagnostics for macOS and Linux
+    license: MIT
+    skip_upload: true
+    test: |
+      system "#{bin}/tracr", "--help"
 release:
   disable: true
