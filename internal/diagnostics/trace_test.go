@@ -44,6 +44,34 @@ func at(t *testing.T, s Session, stage string) Probe {
 	return Probe{}
 }
 
+func TestCancelDirectTLSHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	target, err := ParseTarget("https://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plan := Plan{Mode: "Trace connection", Targets: []Target{target}, Timeout: time.Second}
+	e := Engine{proxy: func(*http.Request) (*url.URL, error) { return nil, nil }}
+	s := e.Run(ctx, plan, NewSession("test", plan, nil), func(event Event) {
+		if event.Probe.Stage == "TLS" && event.Probe.Status == Running {
+			cancel()
+		}
+	}, func(Session) {})
+	p := at(t, s, "TLS")
+	if !s.Partial || p.Status != Canceled || p.Category != "canceled" || p.Limitation != "" {
+		t.Fatalf("want canceled TLS without a route limitation in the partial recording; got partial=%v %+v", s.Partial, p)
+	}
+	if p := at(t, s, "HTTP"); p.Status != Skipped {
+		t.Fatalf("HTTP never started, got %+v", p)
+	}
+}
+
 func TestHTTPMeasurements(t *testing.T) {
 	var requests atomic.Int32
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
