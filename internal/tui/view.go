@@ -15,6 +15,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+var version = "0.1.0"
+
 type theme struct {
 	canvas, surface, foreground, muted, rule, accent, success, warning, failure color.Color
 }
@@ -149,7 +151,7 @@ func (m *model) View() tea.View {
 	header := m.title()
 	right := ""
 	if m.page == menu {
-		right = "v0.1.0"
+		right = "v" + version
 	}
 	if m.page == result {
 		right = reports.Badge(m.session)

@@ -7,6 +7,8 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    ldflags:
+      - -s -w -X github.com/Jamels/tracr/internal/cli.Version={{ .Version }} -X github.com/Jamels/tracr/internal/tui.version={{ .Version }}
     goos:
       - linux
       - darwin
@@ -22,16 +24,15 @@ archives:
       - PRIVACY.md
 checksum:
   name_template: checksums.txt
-brews:
+release:
+  github:
+    owner: Jamels
+    name: tracr
+homebrew_casks:
   - name: tracr
     repository:
       owner: Jamels
       name: homebrew-tap
     homepage: https://github.com/Jamels/tracr
     description: Guided network diagnostics for macOS and Linux
-    license: MIT
     skip_upload: true
-    test: |
-      system "#{bin}/tracr", "--help"
-release:
-  disable: true

@@ -18,7 +18,7 @@ go build -o tracr ./cmd/tracr
 ./tracr        # live diagnostics; starts with an idle main menu
 ```
 
-To install the built binary on your PATH, run `go install ./cmd/tracr` from this checkout. Go uses `GOBIN` if set, otherwise it installs into `$(go env GOPATH)/bin`. Release archives and the Homebrew tap (`Jamels/homebrew-tap`) are planned, not published or available to install yet.
+To install the built binary on your PATH, run `go install ./cmd/tracr` from this checkout. Go uses `GOBIN` if set, otherwise it installs into `$(go env GOPATH)/bin`. When a release is available, download the archive for your system and `checksums.txt` from [GitHub Releases](https://github.com/Jamels/tracr/releases). Homebrew distribution is not enabled.
 
 In the live menu press **1** for **Network Policy Survey**, then enter a local JSON profile path or leave it blank for the built-in profile. Review every destination and test before confirming. In the result table use **Up/Down** to select a row, **Enter** for evidence, **R** to repeat just that test after reviewing scope again, and **E** to export redacted Markdown or JSON. Results are saved locally as tests complete. Press **0** to return to the main menu, or **Ctrl+C** to exit safely.
 

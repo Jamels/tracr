@@ -19,7 +19,7 @@ import (
 	"golang.org/x/term"
 )
 
-const Version = "0.1.0"
+var Version = "0.1.0"
 
 type exitError int
 
