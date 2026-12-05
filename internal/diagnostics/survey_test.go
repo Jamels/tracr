@@ -137,6 +137,61 @@ func TestSurveyHTTPSProxyUsesHTTP11ForCONNECT(t *testing.T) {
 	}
 }
 
+func TestSurveyTLSIdentifiesFailingProxyHop(t *testing.T) {
+	var h *httptest.Server
+	h = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "fixture.invalid:443" {
+			t.Errorf("unexpected proxy request: %s %s", r.Method, r.Host)
+			return
+		}
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if _, err := rw.WriteString("HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := rw.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.SetDeadline(time.Now().Add(time.Second))
+		origin := tls.Server(conn, &tls.Config{Certificates: h.TLS.Certificates})
+		_ = origin.Handshake()
+	}))
+	defer h.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(h.Certificate())
+	for _, tc := range []struct {
+		name, proxyURL, source, observation string
+	}{
+		{"proxy", "https://fixture.invalid", "Proxy TLS verifier", "Certificate does not match the configured proxy hostname"},
+		{"origin", h.URL, "Go TLS verifier", "Certificate does not match the target hostname"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy, err := url.Parse(tc.proxyURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := Engine{
+				roots: roots, proxy: func(*http.Request) (*url.URL, error) { return proxy, nil },
+				surveyDial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, network, h.Listener.Addr().String())
+				},
+			}
+			plan := surveyFixture(t, "https://fixture.invalid", "https")
+			s := e.Run(t.Context(), plan, NewSession("fixture", plan, nil), func(Event) {}, func(Session) {})
+			if p := s.Probes[0]; p.Outcome != Indeterminate || p.Source != tc.source || p.Observation != tc.observation ||
+				p.Trust != "failed" || p.Hostname != "failed" || len(p.Chain) != 1 {
+				t.Fatalf("incorrect TLS attribution: %+v", p)
+			}
+		})
+	}
+}
+
 func TestSurveyFamilyTriesRemainingAddresses(t *testing.T) {
 	h := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer h.Close()
