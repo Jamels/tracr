@@ -2,9 +2,9 @@
 
 **DEMO — synthetic data; no network measurements.**
 
-Session: Connected\
-Recorded: 2026-01-01T12:00:00Z\
-Status: COMPLETE\
+Session: Connected  
+Recorded: 2026-01-01T12:00:00Z  
+Status: COMPLETE  
 Platform: Demo fixture
 
 ## Scope

@@ -1,11 +1,39 @@
-# Report format v1
+# Report format (v1)
 
-Session exports are UTF-8 Markdown or JSON. JSON uses `schema_version: 1` and includes recording ID, label, mode, UTC timestamps, platform, request scope, an ordered list of target references and protocols, timeout in seconds, route summaries, probes, findings and a `partial` and `demo` flag.
+TRACR exports reports in UTF-8 Markdown or structured JSON (`schema_version: 1`). Default exports are redacted: `network` and `friendly_network` are omitted, target URLs are replaced with `Endpoint 01`, `Endpoint 02`, etc., and certificate subjects/issuers/SANs/fingerprints and raw IP details are stripped.
 
-Raw recordings may include a `network` object with the observed Wi-Fi name, default-route interface and gateway. `friendly_network` is a user-entered local label available in Saved reports and Compare. Default report and comparison exports omit both fields.
+Sample exports generated from offline demo data: [example-report.md](example-report.md) · [example-report.json](example-report.json).
 
-Probe objects name the `stage`, 1-indexed `endpoint` (0 for local inspection), `status`, observation, source, optional category, limitation and protocol or certificate evidence. `duration_ns` is an integer number of nanoseconds; an omitted duration means no timing was observed. Findings link to probes using a zero-indexed `probe_index`. Not all stages produce findings. Redacted network references identify endpoints within the recording, not globally.
+## Session JSON fields
 
-Survey recordings include a `survey_summary` and planned `survey_checks` (one-indexed endpoint and test), including checks not reached in a partial run. Each observed probe includes `survey_outcome` and `interpretation`, optionally `alt_svc_h3` and `connect_status` (separate from origin `http_status`). Redacted exports retain the endpoint indexes, evidence and interpretation but omit identifying network metadata.
+| Field | Type | Notes |
+| --- | --- | --- |
+| `schema_version` | integer | Always `1` |
+| `id` | string | 24-hex recording ID (or `demo-*` in demo mode) |
+| `label` | string | Session label (redacted to `mode` in default exports) |
+| `mode` | string | Diagnostic mode (`Network Policy Survey`, `Trace connection`, `Diagnose network`, `Inspect certificates`, `Test application`) |
+| `started_at`, `completed_at` | RFC 3339 | UTC timestamps (`completed_at` omitted if incomplete) |
+| `platform` | string | `<os>/<arch>` |
+| `scope` | string | Summary of authorized requests |
+| `targets`, `protocols` | string[] | Numbered `Endpoint NN` in redacted exports; schemes |
+| `timeout_seconds` | integer | Configured per-stage timeout (1–30) |
+| `routes` | string[] | Observed route per endpoint (`Direct (system routing)`, `Configured HTTP(S) proxy`, `Unavailable`) |
+| `probes` | Probe[] | Ordered stage or survey observations |
+| `findings` | Finding[] | Interpretations referencing zero-indexed `probe_index` |
+| `partial`, `demo` | boolean | Whether interrupted/incomplete or synthetic demo data |
+| `survey_summary`, `survey_checks` | string, SurveyCheck[] | Included for `Network Policy Survey` runs |
 
-Comparison JSON uses `schema_version: 1`, two recording IDs, `baseline_partial` and `comparison_partial` flags, a comparable-check count, changed observations and a separate list of incomparable observations. Comparisons do not establish policy changes. Demo fixtures are explicitly flagged.
+## Probe JSON fields
+
+| Field | Notes |
+| --- | --- |
+| `endpoint`, `stage`, `status` | `1`-indexed endpoint (`0` for local checks), stage/test name, status (`PASS`, `FAIL`, `DENIED`, `TIMEOUT`, `N/A`, `SKIP`, `CANCELED`, `INCONCLUSIVE`) |
+| `duration_ns` | Integer nanoseconds; omitted when no timing was measured |
+| `observation`, `source`, `category`, `limitation` | Observed fact, measurement source, normalized category, and explicit limitations |
+| `http_status`, `connect_status` | Origin HTTP status and proxy `CONNECT` status (kept separate) |
+| `tls_version`, `alpn`, `trust`, `hostname_validation`, `chain` | TLS evidence (`subject`, `issuer`, `names`, `sha256` stripped in redacted exports) |
+| `survey_outcome`, `interpretation`, `alt_svc_h3` | Survey outcome classification, rule interpretation, and passive `Alt-Svc` `h3` note |
+
+## Comparison JSON fields
+
+Comparison exports use `schema_version: 1` and include `baseline_id`, `comparison_id`, `demo`, `baseline_partial`, `comparison_partial`, `comparable_checks`, `changed` (`check`, `baseline`, `comparison`), and `incomparable` (reasons checks could not be compared). Local-only labels and friendly network names are never included in comparison exports.

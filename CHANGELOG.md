@@ -2,8 +2,7 @@
 
 ## 0.1.0
 
-- Numbered full-screen terminal workflow for connection traces, local network diagnosis, certificate inspection, profiles, saved recordings, comparison and settings.
-- Network Policy Survey is the first menu option, with reusable profiles, measured outcomes, selected-check repeat, and comparison across authorized networks.
-- Show observed network identity where available and give recordings friendly network names without including them in default exports.
-- SQLite checkpoints, redacted Markdown/JSON export, offline demo and direct CLI commands.
-- Linux and macOS CI and release archives with SHA-256 checksums. Homebrew distribution is not enabled.
+- Interactive terminal UI with grouped 7-item navigation: **Network survey**, **Trace connection**, **Diagnose network**, **Inspect certificate**, **Test profile**, **Saved reports** (with in-place **Compare**), and **Settings**.
+- Progressive-disclosure **Network survey** supporting built-in defaults, custom v1 JSON profiles, per-row detail inspection, single-check repeat, and outcome comparison across networks.
+- Pure-Go SQLite persistence (`modernc.org/sqlite`), redacted-by-default Markdown/JSON exports, choice pickers in Settings, offline `demo` mode, and direct CLI commands (`survey`, `trace`, `diagnose`, `cert`, `profile`, `sessions`, `export`, `compare`, `doctor`).
+- Cross-platform Linux and macOS CI and GoReleaser checksummed archive configuration.
