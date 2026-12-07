@@ -83,24 +83,48 @@ func root() *cobra.Command {
 		return tui.Run(s, cfg, opts)
 	}
 	cmd := &cobra.Command{
-		Use: "tracr", Short: "Interactive network diagnostics", Version: Version,
+		Use:   "tracr",
+		Short: "Terminal network diagnostics",
+		Long: "TRACR runs guided, evidence-backed network diagnostics in your terminal.\n" +
+			"Run 'tracr' with no arguments for the interactive interface, or 'tracr demo' to try offline sample data.",
+		Example:      "  tracr\n  tracr demo\n  tracr trace https://example.com/health\n  tracr survey --profile ./testdata/network-policy.survey.json",
+		Version:      Version,
 		SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error { return start(c, false) },
 	}
+	cmd.AddGroup(
+		&cobra.Group{ID: "diagnostics", Title: "Diagnostic Commands:"},
+		&cobra.Group{ID: "reports", Title: "Reports & Recordings:"},
+		&cobra.Group{ID: "setup", Title: "Interactive & Environment:"},
+	)
 	cmd.PersistentFlags().StringVar(&opts.Theme, "theme", "", "terminal theme: grid, light, mono or auto")
 	cmd.PersistentFlags().BoolVar(&opts.NoColor, "no-color", false, "disable terminal colors")
 	cmd.PersistentFlags().BoolVar(&opts.ASCII, "ascii", false, "use ASCII interface glyphs")
-	cmd.AddCommand(&cobra.Command{Use: "demo", Short: "Open the guided interface with offline synthetic fixtures", Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error { return start(c, true) }})
-	cmd.AddCommand(&cobra.Command{Use: "version", Short: "Print the TRACR version", Args: cobra.NoArgs,
-		Run: func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), Version) }})
-	cmd.AddCommand(&cobra.Command{Use: "doctor", Short: "Show local diagnostic capabilities without a network request", Args: cobra.NoArgs,
+
+	demoCmd := &cobra.Command{Use: "demo", GroupID: "setup", Short: "Open the interactive interface with offline sample data", Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error { return start(c, true) }}
+	versionCmd := &cobra.Command{Use: "version", GroupID: "setup", Short: "Print the TRACR version", Args: cobra.NoArgs,
+		Run: func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), Version) }}
+	doctorCmd := &cobra.Command{Use: "doctor", GroupID: "setup", Short: "Show local capabilities and storage path without network access", Args: cobra.NoArgs,
 		Run: func(c *cobra.Command, _ []string) {
-			fmt.Fprintf(c.OutOrStdout(), "TRACR %s · %s/%s\nSystem resolver, TCP, verified TLS, HTTP HEAD, SQLite\nHTTP(S) process proxies supported; native proxy/PAC routing not implemented.\n", Version, runtime.GOOS, runtime.GOARCH)
-		}})
-	cmd.AddCommand(survey(), probe("trace", "Trace connection", false), probe("diagnose", "Diagnose network", true), probe("cert", "Inspect certificates", false))
-	profiles := &cobra.Command{Use: "profile", Short: "Work with authorized application endpoint profiles"}
-	profiles.AddCommand(&cobra.Command{Use: "run <profile.json>", Short: "Test the explicit endpoints in a v1 profile", Args: cobra.ExactArgs(1),
+			dir, err := storage.Directory()
+			if err != nil {
+				dir = "unavailable"
+			}
+			fmt.Fprintf(c.OutOrStdout(), "TRACR %s (%s/%s)\nCapabilities: System DNS resolver, TCP, verified TLS, HTTP HEAD, HTTP/3 QUIC, WebSocket Upgrade, SQLite\nProxies:      HTTP(S) environment proxies supported; native system/PAC proxy routing unsupported\nStorage:      %s\n", Version, runtime.GOOS, runtime.GOARCH, dir)
+		}}
+	cmd.AddCommand(demoCmd, versionCmd, doctorCmd)
+
+	surveyCmd := survey()
+	surveyCmd.GroupID = "diagnostics"
+	traceCmd := probe("trace", "Trace connection", "Trace DNS, TCP, TLS and HTTP for a target", false)
+	traceCmd.GroupID = "diagnostics"
+	diagnoseCmd := probe("diagnose", "Diagnose network", "Inspect local network settings and trace a target", true)
+	diagnoseCmd.GroupID = "diagnostics"
+	certCmd := probe("cert", "Inspect certificates", "Inspect TLS certificate chain and trust for an HTTPS target", false)
+	certCmd.GroupID = "diagnostics"
+	profiles := &cobra.Command{Use: "profile", GroupID: "diagnostics", Short: "Run an application endpoint profile"}
+	profiles.AddCommand(&cobra.Command{Use: "run <profile.json>", Short: "Test every endpoint in a v1 application profile", Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			p, err := diagnostics.LoadProfile(args[0])
 			if err != nil {
@@ -108,9 +132,12 @@ func root() *cobra.Command {
 			}
 			return measure(c, p)
 		}})
-	cmd.AddCommand(profiles, sessions())
+	sessionsCmd := sessions()
+	sessionsCmd.GroupID = "reports"
+	cmd.AddCommand(surveyCmd, traceCmd, diagnoseCmd, certCmd, profiles, sessionsCmd)
+
 	var format, path string
-	export := &cobra.Command{Use: "export <id>", Short: "Export one saved session", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+	export := &cobra.Command{Use: "export <id>", GroupID: "reports", Short: "Export a saved report as redacted Markdown or JSON", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		s, _, err := openStore()
 		if err != nil {
 			return err
@@ -123,10 +150,11 @@ func root() *cobra.Command {
 		return output(c.OutOrStdout(), path, func(w io.Writer) error { return reports.Write(w, r, format, false) })
 	}}
 	export.Flags().StringVar(&format, "format", "markdown", "markdown or json")
-	export.Flags().StringVar(&path, "output", "", "create a new file rather than writing stdout")
+	export.Flags().StringVar(&path, "output", "", "write to a new file instead of stdout")
 	cmd.AddCommand(export)
+
 	var cmpFormat, cmpPath string
-	cmp := &cobra.Command{Use: "compare <baseline-id> <comparison-id>", Short: "Compare compatible recorded observations", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, a []string) error {
+	cmp := &cobra.Command{Use: "compare <baseline-id> <comparison-id>", GroupID: "reports", Short: "Compare two compatible saved reports", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, a []string) error {
 		s, _, err := openStore()
 		if err != nil {
 			return err
@@ -140,13 +168,13 @@ func root() *cobra.Command {
 		return output(c.OutOrStdout(), cmpPath, func(w io.Writer) error { return reports.WriteComparison(w, reports.Compare(one, two), cmpFormat) })
 	}}
 	cmp.Flags().StringVar(&cmpFormat, "format", "markdown", "markdown or json")
-	cmp.Flags().StringVar(&cmpPath, "output", "", "create a new file rather than writing stdout")
+	cmp.Flags().StringVar(&cmpPath, "output", "", "write to a new file instead of stdout")
 	cmd.AddCommand(cmp)
 	return cmd
 }
 
-func probe(name, mode string, local bool) *cobra.Command {
-	return &cobra.Command{Use: name + " <authorized-host-or-URL>", Short: mode, Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+func probe(name, mode, short string, local bool) *cobra.Command {
+	return &cobra.Command{Use: name + " <host-or-URL>", Short: short, Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		t, err := diagnostics.ParseTarget(a[0])
 		if err != nil {
 			return err
@@ -160,7 +188,7 @@ func probe(name, mode string, local bool) *cobra.Command {
 
 func survey() *cobra.Command {
 	var profile string
-	cmd := &cobra.Command{Use: "survey", Short: diagnostics.SurveyMode, Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "survey", Short: "Run a network survey across protocol and policy checks", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if profile != "" {
 			p, err := diagnostics.LoadSurveyProfile(profile)
 			if err != nil {
