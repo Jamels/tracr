@@ -41,7 +41,6 @@ func TestLiveTargetPrefillRequiresScopeConfirmation(t *testing.T) {
 func TestGuidedDemoKeyboard(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.page != target || m.mode != "Trace connection" {
 		t.Fatalf("%s %s", m.page, m.mode)
@@ -219,9 +218,16 @@ func TestSurveyDemoScopeTableDetailAndRepeat(t *testing.T) {
 	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 32})
 	press(m, '1')
-	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if m.page != scope || m.plan.Mode != diagnostics.SurveyMode || !strings.Contains(m.View().Content, "wss://service.example:443/socket") {
-		t.Fatal("survey must show the destination and tests before running")
+	if m.page != scope || m.plan.Mode != diagnostics.SurveyMode || m.cancel != nil || !strings.Contains(m.View().Content, "wss://service.example:443/socket") {
+		t.Fatal("survey must open scope immediately showing destinations and tests without running")
+	}
+	press(m, 'p')
+	if m.page != target {
+		t.Fatalf("pressing p on survey scope should open profile path input, got %s", m.page)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.page != scope || len(m.plan.Survey) == 0 {
+		t.Fatalf("canceling profile input must return to survey scope, got %s", m.page)
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	frame := m.View().Content
@@ -267,5 +273,144 @@ func TestFailedTLSNegotiationEvidence(t *testing.T) {
 	frame := m.View().Content
 	if strings.Contains(frame, "0x0000") || !strings.Contains(frame, "Protocol     unavailable / ALPN not negotiated") {
 		t.Fatalf("missing unavailable TLS negotiation evidence:\n%s", frame)
+	}
+}
+
+func TestSavedReportsInPlaceCompareFlow(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	cmd := m.module(savedModule)
+	if cmd == nil {
+		t.Fatal("expected load command")
+	}
+	m.Update(cmd())
+	if m.page != list || len(m.rows) != 5 {
+		t.Fatalf("got %s with %d rows", m.page, len(m.rows))
+	}
+	press(m, 'c')
+	if m.page != compare || m.base != "demo-01" || m.row != 1 {
+		t.Fatalf("compare setup failed: page=%s base=%q row=%d", m.page, m.base, m.row)
+	}
+	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("expected open command for comparison")
+	}
+	m.Update(cmd())
+	if m.page != comparison {
+		t.Fatalf("expected comparison page, got %s", m.page)
+	}
+	frame := m.View().Content
+	for _, want := range []string{"Connected", "Access denied", "4 comparable checks", "1 changed observation."} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("comparison view missing %q:\n%s", want, frame)
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.page != list || m.base != "" {
+		t.Fatalf("Esc from comparison should return to Saved reports with cleared baseline, got %s (%q)", m.page, m.base)
+	}
+}
+
+func TestCertificateAndDiagnoseResultViews(t *testing.T) {
+	m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.mode = modules[certModule].mode
+	m.session = diagnostics.Demo(3)
+	m.session.Mode = modules[certModule].mode
+	m.goTo(result)
+	certFrame := m.View().Content
+	for _, want := range []string{"Certificate", "Trust", "failed", "Demo issuing authority", "expired"} {
+		if !strings.Contains(certFrame, want) {
+			t.Errorf("cert result missing %q:\n%s", want, certFrame)
+		}
+	}
+
+	m.mode = modules[diagnoseModule].mode
+	m.session = diagnostics.Session{
+		Mode:    modules[diagnoseModule].mode,
+		Targets: []string{"https://service.example:443"},
+		Probes: []diagnostics.Probe{
+			{Endpoint: 0, Stage: "Interfaces", Status: diagnostics.Pass, Observation: "1 active interface (1 IPv4, 0 IPv6)"},
+			{Endpoint: 0, Stage: "Proxy", Status: diagnostics.Pass, Observation: "No HTTP(S) environment proxy configured"},
+			{Endpoint: 1, Stage: "DNS", Status: diagnostics.Pass, Observation: "Resolved"},
+		},
+	}
+	m.goTo(result)
+	diagFrame := m.View().Content
+	for _, want := range []string{"Local network", "1 active interface", "Target check"} {
+		if !strings.Contains(diagFrame, want) {
+			t.Errorf("diagnose result missing %q:\n%s", want, diagFrame)
+		}
+	}
+}
+
+func TestFootersFit80ColsWithoutTruncation(t *testing.T) {
+	rows := []storage.Row{
+		{ID: "aaa111222333", Label: "Trace connection", Date: "2026-01-01"},
+		{ID: "bbb111222333", Label: "Network survey", Date: "2026-01-02", Partial: true},
+	}
+	cases := []struct {
+		name  string
+		setup func(*model)
+	}{
+		{"menu", func(m *model) { m.goTo(menu) }},
+		{"target", func(m *model) { m.module(traceModule) }},
+		{"survey-scope", func(m *model) { m.module(surveyModule) }},
+		{"survey-result", func(m *model) {
+			m.plan = diagnostics.DemoSurveyPlan()
+			m.session = diagnostics.DemoSurvey(m.plan)
+			m.mode = diagnostics.SurveyMode
+			m.goTo(result)
+		}},
+		{"trace-result", func(m *model) {
+			m.session = diagnostics.Demo(1)
+			m.mode = m.session.Mode
+			m.goTo(result)
+		}},
+		{"evidence", func(m *model) {
+			m.session = diagnostics.Demo(1)
+			m.goTo(evidence)
+		}},
+		{"list-live", func(m *model) {
+			m.opts.Demo = false
+			m.rows = rows
+			m.goTo(list)
+		}},
+		{"compare", func(m *model) {
+			m.opts.Demo = false
+			m.rows = rows
+			m.base = rows[0].ID
+			m.baseLabel = "Trace connection"
+			m.goTo(compare)
+		}},
+		{"settings", func(m *model) { m.goTo(settings) }},
+		{"export", func(m *model) {
+			m.session = diagnostics.Demo(0)
+			m.goTo(export)
+		}},
+		{"help", func(m *model) {
+			m.previous = menu
+			m.goTo(help)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newModel(nil, storage.Defaults(), Options{Demo: true, NoColor: true, ASCII: true})
+			m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			tc.setup(m)
+			lines := strings.Split(m.View().Content, "\n")
+			footer := strings.TrimSpace(lines[len(lines)-1])
+			if strings.HasSuffix(footer, "...") {
+				t.Fatalf("footer truncated at 80 cols for %s: %q", tc.name, footer)
+			}
+		})
+	}
+}
+
+func TestNetworkLineOmitsUnavailableFields(t *testing.T) {
+	s := diagnostics.Session{Network: &diagnostics.NetworkContext{Interface: "eth0"}}
+	got := networkLine(s)
+	if got != "Interface: eth0" || strings.Contains(got, "unavailable") || strings.Contains(got, "Gateway") {
+		t.Fatalf("unexpected networkLine: %q", got)
 	}
 }

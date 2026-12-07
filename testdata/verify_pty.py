@@ -45,8 +45,11 @@ def run(binary):
         p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8", dimensions=(24, 80))
         try:
             expect_text(p, "\x1b[?1049h")
-            expect_text(p, "Network Policy Survey")
+            expect_text(p, "Network survey")
             p.send("1")
+            expect_text(p, "Planned checks")
+            assert not Fixture.started.is_set(), "default survey started a request before confirmation"
+            p.send("p")
             expect_text(p, "Profile")
             p.send("missing.survey.json\r")
             expect_text(p, "could not open survey profile")
@@ -64,7 +67,7 @@ def run(binary):
             p.send("\x1b")
             expect_text(p, "Repeat")
             p.send("r")
-            expect_text(p, "Scope: 1 tests")
+            expect_text(p, "Planned checks (1)")
             p.send("\x1b")
             expect_text(p, "Export")
             p.send("e2")
@@ -73,9 +76,9 @@ def run(binary):
             assert survey["targets"] == ["Endpoint 01"]
             assert survey["probes"][0]["survey_outcome"] == "explicitly denied"
             p.send("0")
-            expect_text(p, "Network Policy Survey")
+            expect_text(p, "Network survey")
             Fixture.started.clear()
-            p.send("\x1b[B\x1b[B\r")
+            p.send("\x1b[B\r")
             expect_text(p, "Target")
             p.sendcontrol("u")
             p.send(base + "/denied\r")
@@ -95,7 +98,7 @@ def run(binary):
             expect_text(p, "Exported")
             report = next(Path(temp).glob("tracr-*.md")).read_text()
             assert "403" in report and "source is unconfirmed" in report and "localhost" not in report
-            p.send("03")
+            p.send("02")
             expect_text(p, "Target")
             p.sendcontrol("u")
             p.send(base + "/slow\r")
@@ -118,9 +121,9 @@ def run(binary):
         assert re.fullmatch(r"[0-9a-f]{24}", rows[0]["ID"])
         p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8", dimensions=(30, 100))
         try:
-            expect_text(p, "Network Policy Survey")
-            p.send("7")
-            expect_text(p, "Network name")
+            expect_text(p, "Network survey")
+            p.send("6")
+            expect_text(p, "Network")
             p.send("n")
             expect_text(p, "Name network")
             p.send("Loopback lab\r")
@@ -150,8 +153,8 @@ def verify_quic_terminal_warning(binary):
         p = pexpect.spawn(binary, ["--no-color", "--ascii"], env=env, cwd=temp, encoding="utf-8")
         p.logfile_read = transcript
         try:
-            expect_text(p, "Network Policy Survey")
-            p.send("1")
+            expect_text(p, "Network survey")
+            p.send("1p")
             expect_text(p, "Profile")
             p.send("survey.json\r")
             expect_text(p, "Run checks")

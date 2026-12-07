@@ -1,15 +1,17 @@
   TRACR                                                          DEMO / v0.1.0
-  Network diagnostics
+  Terminal network diagnostics
   ----------------------------------------------------------------------------
 
-  > 1  Network Policy Survey
-    2  Diagnose network
-    3  Trace connection
-    4  Inspect certificates
-    5  Test application
-    6  Compare recordings
-    7  Saved reports
-    8  Settings
+  Diagnostics
+  > 1  Network survey        Check protocols and restrictions
+    2  Trace connection      Step through DNS, TCP, TLS and HTTP
+    3  Diagnose network      Check local network plus a target
+    4  Inspect certificate   Check TLS chain, trust and expiry
+    5  Test profile          Run an application endpoint profile
+
+  History & settings
+    6  Saved reports         Inspect, compare and export runs
+    7  Settings              Default target, privacy and theme
     0  Exit
 
 
@@ -17,7 +19,5 @@
 
 
 
-
-
   ----------------------------------------------------------------------------
-  [1-8] Select   [Up/Down] Navigate   [?] Help   [0] Exit
+  [1-7] Select   [Up/Down] Navigate   [?] Help   [0] Exit
