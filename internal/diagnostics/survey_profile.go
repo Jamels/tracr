@@ -185,8 +185,10 @@ func (p Plan) SurveyScope(check SurveyCheck) string {
 		return "System resolver for " + target.URL.Hostname()
 	case "proxy":
 		return "Inspect system proxy route for " + target.URL.String()
-	case "ipv4", "ipv6":
-		return check.Test + " TCP connect to " + target.URL.Host
+	case "ipv4":
+		return "IPv4 TCP connect to " + target.URL.Host
+	case "ipv6":
+		return "IPv6 TCP connect to " + target.URL.Host
 	case "tls_validation":
 		return "TLS validation for " + target.URL.Host
 	case "websocket":

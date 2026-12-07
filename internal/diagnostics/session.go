@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -131,7 +132,11 @@ func Findings(probes []Probe) []Finding {
 	for i, p := range probes {
 		switch p.Status {
 		case Fail, Denied, Timeout, Inconclusive, Unavailable, Canceled:
-			out = append(out, Finding{p.Stage + ": " + p.Observation, i, "Observed outcome; underlying cause not established", p.Limitation})
+			summary := p.Observation
+			if !strings.HasPrefix(p.Observation, p.Stage+" ") && !strings.HasPrefix(p.Observation, p.Stage+":") {
+				summary = p.Stage + ": " + p.Observation
+			}
+			out = append(out, Finding{summary, i, "Observed outcome; cause not established", p.Limitation})
 		case Pass:
 			if p.Stage == "HTTP" {
 				out = append(out, Finding{p.Observation, i, "Observed response", "Reachability does not establish full application functionality."})

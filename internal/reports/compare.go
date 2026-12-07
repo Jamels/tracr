@@ -17,6 +17,8 @@ type Difference struct {
 }
 
 type Comparison struct {
+	BaselineLabel     string       `json:"-"`
+	ComparisonLabel   string       `json:"-"`
 	BaselineNetwork   string       `json:"-"`
 	ComparisonNetwork string       `json:"-"`
 	Schema            int          `json:"schema_version"`
@@ -32,6 +34,7 @@ type Comparison struct {
 
 func Compare(a, b diagnostics.Session) Comparison {
 	c := Comparison{Schema: 1, Baseline: a.ID, Comparison: b.ID, Demo: a.Demo || b.Demo, BaselinePartial: a.Partial, ComparisonPartial: b.Partial, Changed: []Difference{}, Incomparable: []string{}}
+	c.BaselineLabel, c.ComparisonLabel = a.Label, b.Label
 	c.BaselineNetwork, c.ComparisonNetwork = a.FriendlyNetwork, b.FriendlyNetwork
 	if a.Demo != b.Demo || a.Schema != b.Schema || a.Platform != b.Platform || a.Mode != b.Mode ||
 		a.ComparableKey == "" || a.ComparableKey != b.ComparableKey || a.TimeoutSeconds != b.TimeoutSeconds ||
@@ -185,7 +188,11 @@ func WriteComparison(w io.Writer, c Comparison, format string) error {
 	if c.Demo {
 		fmt.Fprintln(&b, "\n**DEMO — synthetic data.**")
 	}
-	fmt.Fprintf(&b, "\nBaseline: %s  \nComparison: %s\n\n%d comparable checks; %d changed observations. A difference does not establish a policy change.\n", MarkdownText(RecordingLabel(c.Baseline, c.BaselinePartial)), MarkdownText(RecordingLabel(c.Comparison, c.ComparisonPartial)), c.Count, len(c.Changed))
+	fmt.Fprintf(&b, "\nBaseline: %s  \nComparison: %s\n\n%d %s; %d %s. A difference does not establish a policy change.\n",
+		MarkdownText(RecordingLabel(c.Baseline, c.BaselinePartial)),
+		MarkdownText(RecordingLabel(c.Comparison, c.ComparisonPartial)),
+		c.Count, noun(c.Count, "comparable check", "comparable checks"),
+		len(c.Changed), noun(len(c.Changed), "changed observation", "changed observations"))
 	fmt.Fprintln(&b, "\n## Changed observations")
 	for _, d := range c.Changed {
 		fmt.Fprintf(&b, "\n- %s: %s → %s\n", MarkdownText(d.Check), MarkdownText(d.Baseline), MarkdownText(d.Comparison))
@@ -196,4 +203,11 @@ func WriteComparison(w io.Writer, c Comparison, format string) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func noun(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

@@ -106,7 +106,7 @@ func local(ctx context.Context) []Probe {
 				fields = append(fields, nic.Name+" "+a.String())
 			}
 		}
-		add("Interfaces", "OS interface table", fmt.Sprintf("%d active non-loopback interface(s); %d IPv4 and %d IPv6 address(es)", active, v4, v6), strings.Join(fields, "; "), Pass)
+		add("Interfaces", "OS interface table", fmt.Sprintf("%d active %s (%d IPv4, %d IPv6)", active, plural(active, "interface", "interfaces"), v4, v6), strings.Join(fields, "; "), Pass)
 	} else {
 		add("Interfaces", "OS interface table", "Could not inspect local interfaces", "", Unavailable)
 	}
@@ -124,21 +124,32 @@ func local(ctx context.Context) []Probe {
 		routeErr, dnsErr = errors.ErrUnsupported, errors.ErrUnsupported
 	}
 	if routeErr != nil {
-		add("Default route", "OS route inspection", "Default route inspection is unavailable on this system", "", Unavailable)
+		add("Default route", "OS route inspection", "Default route inspection unavailable", "", Unavailable)
 	} else if strings.TrimSpace(route) == "" {
-		add("Default route", "OS route inspection", "No IPv4 default route listed", "", Inconclusive)
+		add("Default route", "OS route inspection", "No IPv4 default route found", "", Inconclusive)
 	} else {
-		add("Default route", "OS route inspection", "IPv4 default route configuration present", route, Pass)
+		add("Default route", "OS route inspection", "IPv4 default route configured", route, Pass)
 	}
 	if dnsErr != nil {
-		add("Resolvers", "OS resolver configuration", "Resolver configuration is unavailable", "", Unavailable)
+		add("Resolvers", "OS resolver configuration", "Resolver configuration unavailable", "", Unavailable)
 	} else {
-		add("Resolvers", "OS resolver configuration", "Resolver configuration inspected", dns, Pass)
+		add("Resolvers", "OS resolver configuration", "System resolver configuration found", dns, Pass)
 	}
 	configured := false
 	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		configured = configured || os.Getenv(key) != ""
 	}
-	add("Proxy", "Process environment", fmt.Sprintf("Explicit HTTP(S) environment proxy present: %t", configured), "", Pass)
+	proxySummary := "No HTTP(S) environment proxy configured"
+	if configured {
+		proxySummary = "HTTP(S) environment proxy configured"
+	}
+	add("Proxy", "Process environment", proxySummary, "", Pass)
 	return probes
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
